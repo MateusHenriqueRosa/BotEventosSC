@@ -80,7 +80,9 @@ python bot_discord.py
 | `!buscar` | Inicia a busca de eventos nas cidades padrão |
 | `!buscar <cidade>` | Busca em uma cidade específica (ex: `!buscar Florianópolis`) |
 | `!buscar <c1>;<c2>` | Busca em múltiplas cidades (ex: `!buscar Blumenau;Itajaí`) |
+| `!buscar <casa/festa>` | Busca pelo nome da casa, aceitando parte do nome (ex: `!buscar viva` acha o Viva Beach Club) |
 | `!eventos` | Alias para `!buscar` |
+| `!recentes <cidade/casa>` | Eventos dos **próximos 4 dias** já com ingressos, preços e média (ex: `!recentes Itajaí`) |
 | `!detalhes <link>` | Mostra lotes, setores e preços de um ingresso (use o link enviado pela automação) |
 | `!cidades` | Lista as cidades disponíveis para busca |
 | `!sites` | Lista os 9 sites de ingressos consultados |
@@ -100,7 +102,21 @@ Bot: ✅ Busca concluída! Total de eventos encontrados: 15
 User: !detalhes https://www.blueticket.com.br/evento/41332/...
 Bot: 🔎 Buscando lotes e preços em Blueticket...
 Bot: [Embed: PISTA FEMININO - Meia-entrada — R$ 70,00 · Lote 1 · R$ 9,10 taxa, ...]
+
+User: !recentes Itajaí
+Bot: ⏰ Procurando eventos em Itajaí entre 24/07 a 27/07...
+Bot: 🎯 14 evento(s) entre 24/07 a 27/07. Buscando ingressos e preços...
+Bot: [Embed por evento, com 📅 Quando e 🎫 Ingressos (setor · lote · taxa)]
+Bot: [Embed 📊 Resumo — 34 ingressos · média R$ 62,50 · de R$ 15,00 a R$ 140,00]
 ```
+
+### `!recentes` — o que sai no fim
+
+O comando junta os eventos dos 9 sites, mantém só os que acontecem nos **próximos 4 dias**
+(hoje incluído), abre cada ingresso para ler **setor, lote, preço e taxa**, e fecha com a
+**média de preços** (mais barato e mais caro também). Aceita cidade ou nome de casa.
+Como abre uma página por evento, os preços são lidos dos 12 primeiros — para os demais o
+próprio bot sugere o `!detalhes <link>`.
 
 ### Filtros aplicados na busca
 
@@ -173,8 +189,10 @@ BotEventosSC/
 ├── bot_discord.py              # Bot principal com comandos Discord
 ├── scrapers/                   # Módulo de scrapers
 │   ├── __init__.py             # Exports e lista SITES
-│   ├── helpers.py              # Utilitários compartilhados (dedup, cidade, filtro de título)
-│   ├── detalhes.py             # Extração de lotes/setores/preços para !detalhes
+│   ├── helpers.py              # Utilitários compartilhados (dedup, cidade, casa, filtro de título)
+│   ├── detalhes.py             # Extração de lotes/setores/preços + estatísticas
+│   ├── datas.py                # Interpreta as datas dos 9 sites (janela do !recentes)
+│   ├── coletor.py              # Captura os eventos dos scrapers (usado pelo !recentes)
 │   ├── ingresso_nacional.py    # ingressonacional.com.br (SPA AngularJS)
 │   ├── blueticket.py           # blueticket.com.br
 │   ├── guicheweb.py            # guicheweb.com.br
@@ -186,6 +204,10 @@ BotEventosSC/
 │   └── eticketcenter.py        # eticketcenter.com.br
 ├── test_scrapers.py            # Harness de teste dos scrapers (sem Discord)
 ├── test_detalhes.py            # Harness de teste do !detalhes (sem Discord)
+├── test_datas.py               # Testes do parser de datas (offline)
+├── test_recentes.py            # Testes da lógica do !recentes (offline)
+├── test_recentes_real.py       # Integração do !recentes com scrapers reais
+├── test_recentes_e2e.py        # Executa o comando !recentes ponta a ponta
 ├── requirements.txt            # Dependências Python
 ├── Dockerfile                  # Configuração Docker
 ├── docker-compose.yml          # Orquestração Docker

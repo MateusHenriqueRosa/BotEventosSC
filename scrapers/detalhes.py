@@ -59,6 +59,54 @@ return out;
 LIXO_RE = re.compile(r"^\s*(total|subtotal|valor\s*total|carrinho|frete|doa[çc][aã]o)\b", re.IGNORECASE)
 
 
+def preco_para_float(texto: str):
+    """'R$ 1.234,56' -> 1234.56 (None se não for um preço)."""
+    if not texto:
+        return None
+    m = PRECO_RE.search(texto)
+    if not m:
+        return None
+    valor = m.group(0).replace("R$", "").strip()
+    valor = valor.replace(".", "").replace(",", ".")
+    try:
+        return float(valor)
+    except ValueError:
+        return None
+
+
+def formatar_preco(valor: float) -> str:
+    """1234.56 -> 'R$ 1.234,56'"""
+    inteiro, centavos = f"{valor:.2f}".split(".")
+    grupos = []
+    while len(inteiro) > 3:
+        grupos.insert(0, inteiro[-3:])
+        inteiro = inteiro[:-3]
+    grupos.insert(0, inteiro)
+    return f"R$ {'.'.join(grupos)},{centavos}"
+
+
+def resumo_precos(tiers_por_evento) -> dict:
+    """Estatísticas de preço a partir de listas de tiers.
+
+    Recebe um iterável de listas de tiers e devolve
+    {media, minimo, maximo, quantidade} — ou {} se não houver preço algum.
+    """
+    valores = []
+    for tiers in tiers_por_evento:
+        for t in tiers or []:
+            v = preco_para_float(t.get("preco", ""))
+            if v and v > 0:
+                valores.append(v)
+    if not valores:
+        return {}
+    return {
+        "media": sum(valores) / len(valores),
+        "minimo": min(valores),
+        "maximo": max(valores),
+        "quantidade": len(valores),
+    }
+
+
 def _coletar_linhas_frame(driver):
     try:
         return driver.execute_script(_JS_COLETAR) or []

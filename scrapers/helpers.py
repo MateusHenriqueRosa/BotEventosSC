@@ -78,6 +78,40 @@ def canonizar_cidade(cidade: str) -> str:
     return CIDADES_CANONICAS.get(normalizar_texto(cidade), cidade.strip())
 
 
+def eh_cidade(termo: str) -> bool:
+    """True se o texto digitado é uma das cidades/bairros conhecidos."""
+    return normalizar_texto(termo or "") in CIDADES_CANONICAS
+
+
+# Palavras curtas ignoradas ao procurar uma casa ("bar do zé" -> ["bar", "ze"])
+_STOPWORDS_CASA = {"de", "da", "do", "das", "dos", "e", "o", "a", "os", "as", "em", "no", "na"}
+
+
+def tokens_casa(termo: str) -> list[str]:
+    """Quebra o que o usuário digitou em tokens de busca normalizados.
+
+    "Viva Beach Club" -> ["viva", "beach", "club"]
+    "viva"            -> ["viva"]
+    """
+    brutos = re.split(r"[^0-9a-z]+", normalizar_texto(termo or ""))
+    return [t for t in brutos if t and t not in _STOPWORDS_CASA]
+
+
+def casa_match(texto: str, tokens: list[str]) -> bool:
+    """True se TODOS os tokens aparecem em `texto` como início de palavra.
+
+    Casa por prefixo, então "viva" encontra "Viva Beach Club" e
+    "VIVA RASA COM ..." — mas não casa no meio da palavra (não pega
+    "conviva"). Sem tokens, não filtra nada.
+    """
+    if not tokens:
+        return True
+    alvo = normalizar_texto(texto or "")
+    if not alvo:
+        return False
+    return all(re.search(rf"(?<![0-9a-z]){re.escape(t)}", alvo) for t in tokens)
+
+
 def cidade_match(texto: str, cidades_norm: dict) -> str | None:
     texto_norm = normalizar_texto(texto)
     for cn, c_orig in sorted(cidades_norm.items(), key=lambda x: len(x[0]), reverse=True):

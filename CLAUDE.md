@@ -30,10 +30,20 @@ python test_scrapers.py "Florianópolis" blueticket
 # Test the !detalhes extraction against a ticket link (or "todos" for built-in links)
 python test_detalhes.py Blueticket
 python test_detalhes.py "Nome" "https://www.blueticket.com.br/evento/..."
+
+# Offline unit tests (no network) — run these first, they are fast
+python test_datas.py       # date parsing for all 9 site formats
+python test_recentes.py    # venue matching, city-vs-venue routing, price stats
+
+# Integration / end-to-end for !recentes (real scrapers, no Discord)
+python test_recentes_real.py "Itajaí"        # shows each date parsed + in/out of window
+python test_recentes_real.py "Itajaí" viva   # with venue filter
+python test_recentes_e2e.py "Itajaí"         # runs the actual !recentes command
 ```
 
-Both use a `MockCanal`/`MockEmbed` pair so no Discord token is needed. Prefer these over
-running the full bot when validating a scraper change.
+They use a `MockCanal`/`MockEmbed` pair so no Discord token is needed. Prefer these over
+running the full bot when validating a change. `test_datas.py` and `test_recentes.py` exit
+non-zero on failure, so they are the quickest regression check.
 
 ## Architecture
 
@@ -91,6 +101,47 @@ The `!detalhes` command in `bot_discord.py` validates the link against `DOMINIOS
 (the 9 `SITES` domains) before fetching, then formats the tiers into an embed. Works well on
 Blueticket, Ingresso Nacional, Guichê Web, Pensa no Evento, Aqui Tem Ingressos and Bilheteria
 Digital; Ingresso Digital only exposes a base price (sectors are behind the buy flow).
+
+### `!recentes <cidade|casa>` — próximos dias, com preços e média
+
+The scrapers publish each event straight to Discord with `canal.send(embed=...)`. `!recentes`
+needs the events *before* publishing (to filter by date, fetch prices and average them), so
+instead of rewriting all 9 scrapers it passes a **`ColetorCanal`** (`scrapers/coletor.py`) in
+place of the Discord channel — same `send()` signature, but it stores the embeds. Every scraper
+formats the description identically (`**📅 Data:** …` / `**📍 Local:** …`), which is what
+`embed_para_evento()` reads back; the original embed is kept under `"embed"` so it can be
+re-sent without losing colour/image.
+
+`bot_discord.py` is structured around this:
+- `_rodar_scrapers(canal, lista, driver, cancelar, eventos_enviados)` — the shared scraper run.
+  Works with the real channel (streaming) or a `ColetorCanal` (collecting).
+- `coletar_eventos(...)` — runs it with a collector and returns the events as dicts.
+- `buscar_eventos(...)` — runs it against the real channel, then the per-site summary.
+
+Flow of `!recentes`: collect → filter by venue tokens (if the arg isn't a city) → keep only
+dates inside the window → fetch tiers per event (capped at `MAX_DETALHES_RECENTES = 12`, since
+each one opens a page) → send one embed per event with a `🎫 Ingressos` field → final embed
+with average/min/max from `resumo_precos()`.
+
+### Date parsing (`scrapers/datas.py`)
+
+Each site writes dates differently (`"24 de julho às 20:30"`, `"25/07/2026 16:00"`,
+`"Sab, 25/Jul às 15h"`, `"16 Agos"`, `"de 29/10 até 02/11/2026"`). `parse_data_evento()`
+runs every pattern and keeps the **leftmost** match (longest on a tie), which naturally yields
+the *start* date of a range — important because `"27 a 28 de agosto"` must give the 27th.
+Month names match on their first 3 normalised letters (`"agos"` → `ago`). A missing year is
+assumed to be the current one, rolled to the next if the date is over 45 days past.
+
+`JANELA_DIAS = 4` is inclusive of today: on the 24th the window ends on the 27th. Events whose
+date can't be parsed (e.g. an Ingresso Nacional *casa* card showing just `"2026"`) are excluded.
+
+### Searching by venue instead of city
+
+`classificar_alvo(args)` in `bot_discord.py` decides what the user typed:
+`"padrao"` (no arg), `"cidade"` (all `;`-separated parts are known cities), or `"casa"`.
+For `"casa"` the bot sweeps every default city and filters with `casa_match()`, which requires
+**all** tokens to match at a word start — so `!buscar viva` finds "Viva Beach Club" and
+"VIVA RASA COM…" but not "Conviva". Both `!buscar` and `!recentes` accept a venue this way.
 
 ### Cancellation model
 
