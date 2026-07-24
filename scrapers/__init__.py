@@ -16,6 +16,7 @@ from .datas import (
     parse_data_evento,
 )
 from .coletor import ColetorCanal
+from .casas import CASAS, buscar_casas, cidades_da_casa, nome_da_casa, nomes_das_casas
 from .ingresso_nacional import buscar_ingressonacional
 from .blueticket import buscar_blueticket
 from .guicheweb import buscar_guicheweb

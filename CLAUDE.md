@@ -137,11 +137,41 @@ date can't be parsed (e.g. an Ingresso Nacional *casa* card showing just `"2026"
 
 ### Searching by venue instead of city
 
-`classificar_alvo(args)` in `bot_discord.py` decides what the user typed:
-`"padrao"` (no arg), `"cidade"` (all `;`-separated parts are known cities), or `"casa"`.
-For `"casa"` the bot sweeps every default city and filters with `casa_match()`, which requires
-**all** tokens to match at a word start — so `!buscar viva` finds "Viva Beach Club" and
-"VIVA RASA COM…" but not "Conviva". Both `!buscar` and `!recentes` accept a venue this way.
+`classificar_alvo(args)` in `bot_discord.py` decides what the user typed and returns
+`(modo, cidades, tokens, casas_conhecidas)`:
+
+| modo | quando | cidades pesquisadas |
+|---|---|---|
+| `padrao` | sem argumento | todas as 8 |
+| `cidade` | todas as partes separadas por `;` são cidades | as informadas |
+| `casa` | a casa está em `scrapers/casas.json` | **só a cidade dela** (rápido) |
+| `casa_ampla` | casa fora do mapa | todas as 8 (lento, fallback) |
+
+`casa_match()` exige que **todos** os tokens casem no início de uma palavra — `!buscar viva`
+acha "Viva Beach Club" e "VIVA RASA COM…", mas não "Conviva". `!buscar` e `!recentes` aceitam
+casa dessa forma.
+
+**`scrapers/casas.json` é uma otimização, nunca um limite.** Sem ele, `!buscar viva` teria que
+varrer as 8 cidades só para descobrir que o Viva Beach Club fica em Itajaí. Casa que não está
+no mapa continua sendo encontrada — só cai no caminho lento (`casa_ampla`). Cada entrada tem
+`nome`, `cidade` e `aliases` (grafias alternativas como `"greenvalley"` numa palavra só; o
+match por prefixo já cobre `"green"` → "Green Valley" sem precisar de alias).
+
+Para manter o mapa vivo, `mapear_casas.py` roda os scrapers de verdade, extrai a casa do campo
+`local` de cada evento com `nome_da_casa()` e lista o que ainda não está mapeado:
+
+```bash
+python mapear_casas.py Itajaí              # dry-run, só mostra
+python mapear_casas.py Itajaí --gravar     # grava as novas no JSON
+```
+
+Dois detalhes que já morderam e estão cobertos por teste:
+- `nome_da_casa()` só corta a cidade quando ela é **sufixo** (`"- Itajaí/SC"`). Cortar de
+  qualquer posição transformava "Balbúrdia Cervejeira Itajaí" em "Balbúrdia Cervejeira" e
+  "Teatro Municipal de Itajaí" em "Teatro Municipal de".
+- `ja_mapeada()` compara nos **dois sentidos**: o site costuma devolver um nome mais longo que
+  o cadastrado ("Hike Brava Beach Club Praia Brava" vs "Hike Brava Beach Club"), e
+  `buscar_casas()` sozinho não casa nesse sentido.
 
 ### Cancellation model
 

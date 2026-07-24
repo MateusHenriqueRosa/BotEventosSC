@@ -110,6 +110,25 @@ Bot: [Embed por evento, com 📅 Quando e 🎫 Ingressos (setor · lote · taxa)
 Bot: [Embed 📊 Resumo — 34 ingressos · média R$ 62,50 · de R$ 15,00 a R$ 140,00]
 ```
 
+### Busca por casa é direta
+
+O bot tem um mapa casa → cidade em [`scrapers/casas.json`](scrapers/casas.json), então
+`!buscar viva` já sabe que o Viva Beach Club fica em **Itajaí** e busca só lá, em vez de
+varrer as 8 cidades:
+
+```
+User: !buscar viva
+Bot: 🚀 Viva Beach Club fica em Itajaí — buscando só lá.
+```
+
+Casa que ainda não está no mapa continua sendo encontrada — o bot avisa e varre todas as
+cidades (mais lento). Para ampliar o mapa a partir dos próprios sites:
+
+```bash
+python mapear_casas.py Itajaí            # mostra as casas encontradas
+python mapear_casas.py Itajaí --gravar   # grava as novas no casas.json
+```
+
 ### `!recentes` — o que sai no fim
 
 O comando junta os eventos dos 9 sites, mantém só os que acontecem nos **próximos 4 dias**
@@ -193,6 +212,8 @@ BotEventosSC/
 │   ├── detalhes.py             # Extração de lotes/setores/preços + estatísticas
 │   ├── datas.py                # Interpreta as datas dos 9 sites (janela do !recentes)
 │   ├── coletor.py              # Captura os eventos dos scrapers (usado pelo !recentes)
+│   ├── casas.py                # Consulta o mapa casa -> cidade
+│   ├── casas.json              # Mapa das casas/baladas por cidade
 │   ├── ingresso_nacional.py    # ingressonacional.com.br (SPA AngularJS)
 │   ├── blueticket.py           # blueticket.com.br
 │   ├── guicheweb.py            # guicheweb.com.br
@@ -208,6 +229,7 @@ BotEventosSC/
 ├── test_recentes.py            # Testes da lógica do !recentes (offline)
 ├── test_recentes_real.py       # Integração do !recentes com scrapers reais
 ├── test_recentes_e2e.py        # Executa o comando !recentes ponta a ponta
+├── mapear_casas.py             # Descobre casas por cidade e atualiza casas.json
 ├── requirements.txt            # Dependências Python
 ├── Dockerfile                  # Configuração Docker
 ├── docker-compose.yml          # Orquestração Docker

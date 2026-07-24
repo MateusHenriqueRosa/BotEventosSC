@@ -1,0 +1,146 @@
+{
+  "_comentario": [
+    "Mapa casa/balada -> cidade, usado pelo !buscar e !recentes.",
+    "Quando o usuario digita o nome de uma casa (ex: 'viva'), o bot descobre",
+    "aqui que ela fica em Itajai e busca so nessa cidade, em vez de varrer as",
+    "8 cidades padrao. Se a casa nao estiver mapeada, cai no modo lento",
+    "(varre tudo) — ou seja, este arquivo e uma otimizacao, nunca um limite.",
+    "",
+    "'aliases' cobre grafias alternativas (ex: 'greenvalley' junto). O match",
+    "por prefixo de palavra ja e automatico: 'viva' encontra 'Viva Beach Club'.",
+    "",
+    "Regenerar/ampliar a partir dos sites: python mapear_casas.py <cidade>"
+  ],
+  "casas": [
+    {
+      "nome": "Viva Beach Club",
+      "cidade": "Itajaí",
+      "bairro": "Praia Brava",
+      "aliases": ["vivabeachclub", "viva beach"]
+    },
+    {
+      "nome": "Hike Brava Beach Club",
+      "cidade": "Itajaí",
+      "bairro": "Praia Brava",
+      "aliases": ["hike", "hike brava", "hikebrava"]
+    },
+    {
+      "nome": "Complexo Juistreet",
+      "cidade": "Itajaí",
+      "aliases": ["juistreet", "jui street"]
+    },
+    {
+      "nome": "Balbúrdia Cervejeira Itajaí",
+      "cidade": "Itajaí",
+      "aliases": ["balburdia"]
+    },
+    {
+      "nome": "Teatro Municipal de Itajaí",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
+      "nome": "Vinícola Villa Prando",
+      "cidade": "Itajaí",
+      "aliases": ["villa prando", "prando"]
+    },
+    {
+      "nome": "AT HOME",
+      "cidade": "Itajaí",
+      "aliases": ["athome"]
+    },
+    {
+      "nome": "Surreal Park",
+      "cidade": "Camboriú",
+      "aliases": ["surreal"]
+    },
+    {
+      "nome": "Green Valley",
+      "cidade": "Camboriú",
+      "aliases": ["greenvalley", "green"]
+    },
+    {
+      "nome": "The Forest",
+      "cidade": "Camboriú",
+      "aliases": ["forest"]
+    },
+    {
+      "nome": "Music Park BC",
+      "cidade": "Balneário Camboriú",
+      "aliases": ["musicpark bc"]
+    },
+    {
+      "nome": "Panda Bar BC",
+      "cidade": "Balneário Camboriú",
+      "aliases": ["panda", "pandabar"]
+    },
+    {
+      "nome": "Posh Club",
+      "cidade": "Florianópolis",
+      "bairro": "Jurerê Internacional",
+      "aliases": ["posh"]
+    },
+    {
+      "nome": "Stage Music Park",
+      "cidade": "Florianópolis",
+      "bairro": "Jurerê",
+      "aliases": ["stage"]
+    },
+    {
+      "nome": "Terraza Music Park",
+      "cidade": "Florianópolis",
+      "bairro": "Jurerê Internacional",
+      "aliases": ["terraza"]
+    },
+    {
+      "nome": "Passarela Nego Quirido",
+      "cidade": "Florianópolis",
+      "aliases": ["nego quirido", "sambodromo"]
+    },
+    {
+      "nome": "Parque Vila Germânica",
+      "cidade": "Blumenau",
+      "aliases": ["vila germanica", "vilagermanica"]
+    },
+    {
+      "nome": "Centro Esportivo Bernardo Werner",
+      "cidade": "Blumenau",
+      "aliases": ["bernardo werner"]
+    },
+    {
+      "nome": "Rivage",
+      "cidade": "Blumenau",
+      "aliases": ["rivagebnu"]
+    },
+    {
+      "nome": "Clube Salto do Norte",
+      "cidade": "Blumenau",
+      "aliases": ["salto do norte"]
+    },
+    {
+      "nome": "Trezze",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
+      "nome": "Pavilhão da Fenarreco",
+      "cidade": "Brusque",
+      "aliases": ["fenarreco"]
+    },
+    {
+      "nome": "Arena Multiuso Brusque",
+      "cidade": "Brusque",
+      "aliases": ["arena brusque"]
+    },
+    {
+      "nome": "Rio Garden",
+      "cidade": "Brusque",
+      "aliases": ["rio gardem", "riogarden"]
+    },
+    {
+      "nome": "Porto Belo Hall",
+      "cidade": "Porto Belo",
+      "aliases": ["portobelo hall"]
+    }
+  ]
+}

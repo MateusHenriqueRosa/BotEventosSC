@@ -25,9 +25,11 @@ from scrapers import (
     canonizar_cidade,
     cancelavel_sleep,
     casa_match,
+    cidades_da_casa,
     criar_driver,
     dentro_da_janela,
     eh_cidade,
+    nomes_das_casas,
     extrair_detalhes,
     fim_da_janela,
     formatar_data_br,
@@ -71,21 +73,29 @@ def parse_cidades(args: str) -> list[str]:
     return [c.strip() for c in args.split(";") if c.strip()]
 
 
-def classificar_alvo(args: str) -> tuple[str, list[str], list[str]]:
+def classificar_alvo(args: str) -> tuple[str, list[str], list[str], list[str]]:
     """Decide se o que o usuário digitou é cidade ou nome de casa/festa.
 
-    Devolve (modo, cidades, tokens):
-      "padrao"  -> sem argumento; todas as cidades padrão
-      "cidade"  -> uma ou mais cidades conhecidas (separadas por ';')
-      "casa"    -> não é cidade; vira filtro por nome sobre todas as cidades
-                   (ex: "viva" encontra "Viva Beach Club")
+    Devolve (modo, cidades, tokens, casas_conhecidas):
+      "padrao"     -> sem argumento; todas as cidades padrão
+      "cidade"     -> uma ou mais cidades conhecidas (separadas por ';')
+      "casa"       -> casa mapeada em casas.json: busca só na cidade dela
+      "casa_ampla" -> casa desconhecida: varre todas as cidades (lento)
+
+    O mapa de casas é só uma otimização — casa fora dele continua sendo
+    encontrada, só que varrendo tudo.
     """
     itens = parse_cidades(args)
     if not itens:
-        return "padrao", list(cidades), []
+        return "padrao", list(cidades), [], []
     if all(eh_cidade(i) for i in itens):
-        return "cidade", [canonizar_cidade(i) for i in itens], []
-    return "casa", list(cidades), tokens_casa(args)
+        return "cidade", [canonizar_cidade(i) for i in itens], [], []
+
+    tokens = tokens_casa(args)
+    cidades_conhecidas = cidades_da_casa(args)
+    if cidades_conhecidas:
+        return "casa", cidades_conhecidas, tokens, nomes_das_casas(args)
+    return "casa_ampla", list(cidades), tokens, []
 
 
 def evento_casa_match(evento: dict, tokens: list[str]) -> bool:
@@ -245,19 +255,25 @@ async def buscar(ctx, *, args: str = None):
         await ctx.send(f"⚠️ Limite de {MAX_BUSCAS_SIMULTANEAS} buscas simultâneas atingido. Aguarde uma busca terminar.")
         return
 
-    modo, lista, tokens = classificar_alvo(args)
+    modo, lista, tokens, casas_conhecidas = classificar_alvo(args)
 
     cancelar = asyncio.Event()
     buscas_ativas[user_id] = cancelar
 
     try:
-        if modo == "casa":
-            # Não é cidade: varre as cidades padrão e filtra pelo nome digitado.
+        if modo in ("casa", "casa_ampla"):
+            # Não é cidade: filtra pelo nome digitado. Se a casa estiver
+            # mapeada em casas.json, busca só na cidade dela (bem mais rápido).
             alvo = args.strip()
-            await ctx.send(
-                f"🚀 Procurando eventos de **{alvo}**...\n"
-                "_Não reconheci como cidade, então vou varrer todas as cidades padrão — pode demorar._"
-            )
+            if modo == "casa":
+                await ctx.send(
+                    f"🚀 **{' · '.join(casas_conhecidas)}** fica em **{', '.join(lista)}** — buscando só lá."
+                )
+            else:
+                await ctx.send(
+                    f"🚀 Procurando eventos de **{alvo}**...\n"
+                    "_Essa casa não está no meu mapa, então vou varrer todas as cidades — pode demorar._"
+                )
             driver = criar_driver()
             try:
                 todos = await coletar_eventos(lista, driver, cancelar)
@@ -269,9 +285,11 @@ async def buscar(ctx, *, args: str = None):
 
             achados = [e for e in todos if evento_casa_match(e, tokens)]
             if not achados:
+                onde = ", ".join(lista)
                 await ctx.send(
-                    f"😕 Não encontrei eventos de **{alvo}** nas cidades padrão.\n"
-                    f"_(varri {len(todos)} evento(s) — confira o nome ou tente um pedaço menor, ex: `!buscar viva`)_"
+                    f"😕 Não encontrei eventos de **{alvo}** em **{onde}**.\n"
+                    f"_(varri {len(todos)} evento(s) — pode não ter nada em cartaz agora, "
+                    f"ou tente um pedaço menor do nome, ex: `!buscar viva`)_"
                 )
                 return
 
@@ -336,7 +354,7 @@ async def recentes(ctx, *, args: str = None):
         await ctx.send(f"⚠️ Limite de {MAX_BUSCAS_SIMULTANEAS} buscas simultâneas atingido. Aguarde uma terminar.")
         return
 
-    modo, lista, tokens = classificar_alvo(args)
+    modo, lista, tokens, casas_conhecidas = classificar_alvo(args)
     alvo = args.strip()
     hoje = date.today()
     ate = fim_da_janela(hoje, JANELA_DIAS)
@@ -344,8 +362,13 @@ async def recentes(ctx, *, args: str = None):
 
     if modo == "casa":
         await ctx.send(
+            f"⏰ **{' · '.join(casas_conhecidas)}** fica em **{', '.join(lista)}** — "
+            f"buscando só lá, entre **{periodo}**."
+        )
+    elif modo == "casa_ampla":
+        await ctx.send(
             f"⏰ Procurando eventos de **{alvo}** entre **{periodo}**...\n"
-            "_Como não é uma cidade, vou varrer todas as cidades padrão — pode demorar alguns minutos._"
+            "_Essa casa não está no meu mapa, então vou varrer todas as cidades — pode demorar._"
         )
     else:
         await ctx.send(f"⏰ Procurando eventos em **{', '.join(lista)}** entre **{periodo}**...")

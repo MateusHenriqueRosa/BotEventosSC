@@ -132,6 +132,50 @@ import asyncio
 coletados = asyncio.run(_coletar())
 checar("ColetorCanal guarda só o evento", len(coletados), 1)
 
+print("\n=== MAPA DE CASAS (casa -> cidade, evita varrer tudo) ===")
+from scrapers import cidades_da_casa, nome_da_casa  # noqa: E402
+from scrapers.casas import ja_mapeada  # noqa: E402
+
+for termo, esperado in [
+    ("viva",              ["Itajaí"]),
+    ("Viva Beach Club",   ["Itajaí"]),
+    ("surreal",           ["Camboriú"]),
+    ("greenvalley",       ["Camboriú"]),
+    ("hike",              ["Itajaí"]),
+    ("panda",             ["Balneário Camboriú"]),
+    ("posh",              ["Florianópolis"]),
+    ("fenarreco",         ["Brusque"]),
+    ("casa inexistente",  []),          # cai no modo lento
+]:
+    checar(f"cidades_da_casa({termo!r})", cidades_da_casa(termo), esperado)
+
+# "music park" existe em duas cidades — melhor 2 que 8
+checar("music park -> 2 cidades", sorted(cidades_da_casa("music park")),
+       ["Balneário Camboriú", "Florianópolis"])
+
+print("\n=== EXTRAIR CASA DO CAMPO 'local' ===")
+for local, cidade, esperado in [
+    # o nome da casa contém a cidade: não pode ser truncado
+    ("Balbúrdia Cervejeira Itajaí - Itajaí/SC", "Itajaí", "Balbúrdia Cervejeira Itajaí"),
+    ("Teatro Municipal de Itajaí — Itajaí • SC", "Itajaí", "Teatro Municipal de Itajaí"),
+    # sufixo de localização normal
+    ("Complexo Juistreet - Itajaí/SC", "Itajaí", "Complexo Juistreet"),
+    ("VINÍCOLA VILLA PRANDO - Itajaí, SC", "Itajaí", "VINÍCOLA VILLA PRANDO"),
+    ("Terraza - Music Park — Florianópolis • SC", "Florianópolis", "Terraza - Music Park"),
+    ("Pavilhão da Fenarreco - Brusque, SC", "Brusque", "Pavilhão da Fenarreco"),
+    # local sem casa nenhuma
+    ("Itajaí - SC", "Itajaí", ""),
+    ("Blumenau - SC", "Blumenau", ""),
+]:
+    checar(f"nome_da_casa({local[:34]!r})", nome_da_casa(local, cidade), esperado)
+
+print("\n=== JÁ MAPEADA (nos dois sentidos) ===")
+# o site devolve nome mais longo que o cadastrado
+checar("'Hike Brava Beach Club Praia Brava'", ja_mapeada("Hike Brava Beach Club Praia Brava"), True)
+checar("'Balbúrdia Cervejeira Itajaí'", ja_mapeada("Balbúrdia Cervejeira Itajaí"), True)
+checar("'Teatro Municipal de Itajaí'", ja_mapeada("Teatro Municipal de Itajaí"), True)
+checar("casa desconhecida", ja_mapeada("Bar do Zé Ninguém"), False)
+
 print("\n=== PIPELINE: filtro pela janela de 4 dias ===")
 AGENDA = [
     ("Festa hoje",        "24 de julho",            True),
