@@ -98,19 +98,43 @@ async def casas_da_cidade(cidade, driver, cancelar):
     encontradas = {}
     for ev in coletor.eventos:
         casa = nome_da_casa(ev.get("local", ""), cidade)
-        if casa:
-            encontradas.setdefault(casa, 0)
-            encontradas[casa] += 1
+        if not casa or _descartar(casa):
+            continue
+        encontradas.setdefault(casa, 0)
+        encontradas[casa] += 1
     return encontradas
+
+
+def _descartar(nome: str) -> bool:
+    """Nomes que não servem como chave do mapa."""
+    # O próprio site corta nomes longos ("Centro de Convenções de F..."),
+    # e um nome truncado casaria errado depois.
+    if nome.rstrip().endswith(("...", "…")):
+        return True
+    # Sobra de formatação do embed que por acaso tenha escapado.
+    if "**" in nome or "Categoria:" in nome:
+        return True
+    return False
 
 
 def gravar(novas):
     """Acrescenta as casas novas ao casas.json, preservando o que já existe."""
     with open(ARQUIVO_CASAS, encoding="utf-8") as f:
         dados = json.load(f)
-    dados["casas"].extend(
-        {"nome": nome, "cidade": cidade, "aliases": []} for nome, cidade in novas
-    )
+
+    # `ja_mapeada` consulta o JSON carregado no import, que não muda durante a
+    # execução — sem isto, uma casa achada em duas cidades entraria duas vezes.
+    existentes = {
+        (c.get("nome", "").strip().lower(), c.get("cidade", ""))
+        for c in dados["casas"]
+    }
+    for nome, cidade in novas:
+        chave = (nome.strip().lower(), cidade)
+        if chave in existentes:
+            continue
+        existentes.add(chave)
+        dados["casas"].append({"nome": nome, "cidade": cidade, "aliases": []})
+
     dados["casas"].sort(key=lambda c: (c.get("cidade", ""), c.get("nome", "")))
     with open(ARQUIVO_CASAS, "w", encoding="utf-8") as f:
         json.dump(dados, f, ensure_ascii=False, indent=2)

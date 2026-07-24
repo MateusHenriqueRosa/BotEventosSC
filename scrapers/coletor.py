@@ -11,9 +11,13 @@ Todos os scrapers montam a descrição no mesmo formato
 """
 import re
 
-RE_DATA = re.compile(r"\*\*📅 Data:\*\*\s*(.+)")
-RE_LOCAL = re.compile(r"\*\*📍 Local:\*\*\s*(.+)")
-RE_CATEGORIA = re.compile(r"\*\*🏷️ Categoria:\*\*\s*(.+)")
+# Atenção ao `[^\S\n]*` (espaço/tab, mas NÃO quebra de linha): com `\s*` o
+# regex atravessava a linha quando o campo vinha vazio — um evento sem local
+# em "**📍 Local:** \n**🏷️ Categoria:** Show" capturava a linha da categoria
+# como se fosse o local. Acontece no Minha Entrada e no eTicket Center.
+RE_DATA = re.compile(r"\*\*📅 Data:\*\*[^\S\n]*(.*)")
+RE_LOCAL = re.compile(r"\*\*📍 Local:\*\*[^\S\n]*(.*)")
+RE_CATEGORIA = re.compile(r"\*\*🏷️ Categoria:\*\*[^\S\n]*(.*)")
 # Emoji/símbolo no começo do título ("🪩 Nome da festa" -> "Nome da festa")
 RE_EMOJI_INICIAL = re.compile(r"^[^\w(]+", re.UNICODE)
 

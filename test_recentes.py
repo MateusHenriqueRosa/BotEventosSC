@@ -169,6 +169,29 @@ for local, cidade, esperado in [
 ]:
     checar(f"nome_da_casa({local[:34]!r})", nome_da_casa(local, cidade), esperado)
 
+print("\n=== REGRESSÃO: local vazio não pode capturar a linha seguinte ===")
+# Minha Entrada e eTicket Center montam "Local:" mesmo quando o local é vazio.
+# Com \s* no regex, o Local capturava "**🏷️ Categoria:** ...".
+e_sem_local = MockEmbed(
+    title="🎫 Festa sem local",
+    description="**📅 Data:** 25/07/2026\n**📍 Local:** \n**🏷️ Categoria:** Baladas",
+    url="https://exemplo.com/e/1",
+)
+e_sem_local.set_footer(text="Minha Entrada")
+ev_sl = embed_para_evento(e_sem_local)
+checar("local vazio fica vazio", ev_sl["local"], "")
+checar("categoria lida certo", ev_sl["categoria"], "Baladas")
+checar("data não é afetada", ev_sl["data_texto"], "25/07/2026")
+
+print("\n=== REGRESSÃO: nome de cidade não é casa ===")
+for local, cidade in [
+    ("BALNEARIO CAMBORIU - SC", "Camboriú"),     # cidade vizinha vazando
+    ("Balneário Camboriú - SC", "Camboriú"),
+    ("Florianópolis - SC", "Florianópolis"),
+    ("Blumenau - SC", "Camboriú"),
+]:
+    checar(f"nome_da_casa({local!r}, {cidade!r})", nome_da_casa(local, cidade), "")
+
 print("\n=== JÁ MAPEADA (nos dois sentidos) ===")
 # o site devolve nome mais longo que o cadastrado
 checar("'Hike Brava Beach Club Praia Brava'", ja_mapeada("Hike Brava Beach Club Praia Brava"), True)

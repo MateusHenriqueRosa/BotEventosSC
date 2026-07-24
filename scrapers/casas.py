@@ -12,7 +12,13 @@ import json
 import re
 from pathlib import Path
 
-from .helpers import casa_match, logger, normalizar_texto, tokens_casa
+from .helpers import (
+    CIDADES_CANONICAS,
+    casa_match,
+    logger,
+    normalizar_texto,
+    tokens_casa,
+)
 
 ARQUIVO_CASAS = Path(__file__).parent / "casas.json"
 
@@ -127,7 +133,12 @@ def nome_da_casa(local: str, cidade: str) -> str:
     texto = _UF_RE.sub("", texto)
     texto = texto.strip(" -–—,•/|")
 
-    # sobrou só a cidade (ou nada de útil)
-    if not texto or normalizar_texto(texto) == cidade_norm or len(texto) < 3:
+    if not texto or len(texto) < 3:
+        return ""
+    # Sobrou só um nome de cidade — não é casa. Vale para QUALQUER cidade
+    # conhecida, não só a pesquisada: buscando "Camboriú" um evento em
+    # "BALNEARIO CAMBORIU - SC" deixaria a cidade passar como se fosse casa.
+    alvo = normalizar_texto(texto)
+    if alvo == cidade_norm or alvo in CIDADES_CANONICAS:
         return ""
     return texto
