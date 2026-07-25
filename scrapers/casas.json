@@ -13,26 +13,326 @@
   ],
   "casas": [
     {
-      "nome": "Viva Beach Club",
+      "nome": "Expocentro Balneário Camboriú",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Music Park BC",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "musicpark bc"
+      ]
+    },
+    {
+      "nome": "Panda Bar BC",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "panda",
+        "pandabar"
+      ]
+    },
+    {
+      "nome": "Centro Esportivo Bernardo Werner",
+      "cidade": "Blumenau",
+      "aliases": [
+        "bernardo werner"
+      ]
+    },
+    {
+      "nome": "Clube Salto do Norte",
+      "cidade": "Blumenau",
+      "aliases": [
+        "salto do norte"
+      ]
+    },
+    {
+      "nome": "Parque Vila Germânica",
+      "cidade": "Blumenau",
+      "aliases": [
+        "vila germanica",
+        "vilagermanica"
+      ]
+    },
+    {
+      "nome": "Rivage",
+      "cidade": "Blumenau",
+      "aliases": [
+        "rivagebnu"
+      ]
+    },
+    {
+      "nome": "Trezze",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
+      "nome": "Arena Multiuso Brusque",
+      "cidade": "Brusque",
+      "aliases": [
+        "arena brusque"
+      ]
+    },
+    {
+      "nome": "Pavilhão da Fenarreco",
+      "cidade": "Brusque",
+      "aliases": [
+        "fenarreco"
+      ]
+    },
+    {
+      "nome": "Rio Garden",
+      "cidade": "Brusque",
+      "aliases": [
+        "rio gardem",
+        "riogarden"
+      ]
+    },
+    {
+      "nome": "Green Valley",
+      "cidade": "Camboriú",
+      "aliases": [
+        "greenvalley",
+        "green"
+      ]
+    },
+    {
+      "nome": "Surreal Park",
+      "cidade": "Camboriú",
+      "aliases": [
+        "surreal"
+      ]
+    },
+    {
+      "nome": "The Forest",
+      "cidade": "Camboriú",
+      "aliases": [
+        "forest"
+      ]
+    },
+    {
+      "nome": "BEIRA MAR CONTINENTAL",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Bar do Boni",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Bar do Espartano - Florianópolis",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Barzin Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Beiramar Shopping",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Berlin Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Bocaiúva Roftoop e Bar",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Bunker 22",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Campeche Park",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Centrosul",
+      "cidade": "Florianópolis",
+      "aliases": ["centro sul", "centro de convencoes"]
+    },
+    {
+      "nome": "Céu de Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Delfino 146",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Don't Tell Mama",
+      "cidade": "Florianópolis",
+      "aliases": ["dont tell mama"]
+    },
+    {
+      "nome": "Feeling Lounge",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Floripa Airport",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Floripa Comedy Club",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Franz Cabaret",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Garden Family and Friends",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Jazzinn",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "John Bull Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Kazabaka Produções",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Life Club Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Mister Chopp",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Music Park - Jurerê Internacional",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Passarela Nego Quirido",
+      "cidade": "Florianópolis",
+      "aliases": [
+        "nego quirido",
+        "sambodromo"
+      ]
+    },
+    {
+      "nome": "Posh Club",
+      "cidade": "Florianópolis",
+      "bairro": "Jurerê Internacional",
+      "aliases": [
+        "posh"
+      ]
+    },
+    {
+      "nome": "Secreto Listening Bar",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Senhorita",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Seu Fulano Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "SoulMar Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Stage Music Park",
+      "cidade": "Florianópolis",
+      "bairro": "Jurerê",
+      "aliases": [
+        "stage"
+      ]
+    },
+    {
+      "nome": "Teatro Ademir Rosa - CIC",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Teatro Pedro Ivo",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Teatro Álvaro de Carvalho",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Terraza Music Park",
+      "cidade": "Florianópolis",
+      "bairro": "Jurerê Internacional",
+      "aliases": [
+        "terraza"
+      ]
+    },
+    {
+      "nome": "Terrazzo Onze",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "AT HOME",
       "cidade": "Itajaí",
-      "bairro": "Praia Brava",
-      "aliases": ["vivabeachclub", "viva beach"]
+      "aliases": [
+        "athome"
+      ]
+    },
+    {
+      "nome": "Balbúrdia Cervejeira Itajaí",
+      "cidade": "Itajaí",
+      "aliases": [
+        "balburdia"
+      ]
+    },
+    {
+      "nome": "Complexo Juistreet",
+      "cidade": "Itajaí",
+      "aliases": [
+        "juistreet",
+        "jui street"
+      ]
     },
     {
       "nome": "Hike Brava Beach Club",
       "cidade": "Itajaí",
       "bairro": "Praia Brava",
-      "aliases": ["hike", "hike brava", "hikebrava"]
-    },
-    {
-      "nome": "Complexo Juistreet",
-      "cidade": "Itajaí",
-      "aliases": ["juistreet", "jui street"]
-    },
-    {
-      "nome": "Balbúrdia Cervejeira Itajaí",
-      "cidade": "Itajaí",
-      "aliases": ["balburdia"]
+      "aliases": [
+        "hike",
+        "hike brava",
+        "hikebrava"
+      ]
     },
     {
       "nome": "Teatro Municipal de Itajaí",
@@ -42,105 +342,26 @@
     {
       "nome": "Vinícola Villa Prando",
       "cidade": "Itajaí",
-      "aliases": ["villa prando", "prando"]
+      "aliases": [
+        "villa prando",
+        "prando"
+      ]
     },
     {
-      "nome": "AT HOME",
+      "nome": "Viva Beach Club",
       "cidade": "Itajaí",
-      "aliases": ["athome"]
-    },
-    {
-      "nome": "Surreal Park",
-      "cidade": "Camboriú",
-      "aliases": ["surreal"]
-    },
-    {
-      "nome": "Green Valley",
-      "cidade": "Camboriú",
-      "aliases": ["greenvalley", "green"]
-    },
-    {
-      "nome": "The Forest",
-      "cidade": "Camboriú",
-      "aliases": ["forest"]
-    },
-    {
-      "nome": "Music Park BC",
-      "cidade": "Balneário Camboriú",
-      "aliases": ["musicpark bc"]
-    },
-    {
-      "nome": "Panda Bar BC",
-      "cidade": "Balneário Camboriú",
-      "aliases": ["panda", "pandabar"]
-    },
-    {
-      "nome": "Posh Club",
-      "cidade": "Florianópolis",
-      "bairro": "Jurerê Internacional",
-      "aliases": ["posh"]
-    },
-    {
-      "nome": "Stage Music Park",
-      "cidade": "Florianópolis",
-      "bairro": "Jurerê",
-      "aliases": ["stage"]
-    },
-    {
-      "nome": "Terraza Music Park",
-      "cidade": "Florianópolis",
-      "bairro": "Jurerê Internacional",
-      "aliases": ["terraza"]
-    },
-    {
-      "nome": "Passarela Nego Quirido",
-      "cidade": "Florianópolis",
-      "aliases": ["nego quirido", "sambodromo"]
-    },
-    {
-      "nome": "Parque Vila Germânica",
-      "cidade": "Blumenau",
-      "aliases": ["vila germanica", "vilagermanica"]
-    },
-    {
-      "nome": "Centro Esportivo Bernardo Werner",
-      "cidade": "Blumenau",
-      "aliases": ["bernardo werner"]
-    },
-    {
-      "nome": "Rivage",
-      "cidade": "Blumenau",
-      "aliases": ["rivagebnu"]
-    },
-    {
-      "nome": "Clube Salto do Norte",
-      "cidade": "Blumenau",
-      "aliases": ["salto do norte"]
-    },
-    {
-      "nome": "Trezze",
-      "cidade": "Blumenau",
-      "aliases": []
-    },
-    {
-      "nome": "Pavilhão da Fenarreco",
-      "cidade": "Brusque",
-      "aliases": ["fenarreco"]
-    },
-    {
-      "nome": "Arena Multiuso Brusque",
-      "cidade": "Brusque",
-      "aliases": ["arena brusque"]
-    },
-    {
-      "nome": "Rio Garden",
-      "cidade": "Brusque",
-      "aliases": ["rio gardem", "riogarden"]
+      "bairro": "Praia Brava",
+      "aliases": [
+        "vivabeachclub",
+        "viva beach"
+      ]
     },
     {
       "nome": "Porto Belo Hall",
       "cidade": "Porto Belo",
-      "aliases": ["portobelo hall"]
+      "aliases": [
+        "portobelo hall"
+      ]
     }
   ]
 }
