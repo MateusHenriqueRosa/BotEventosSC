@@ -1,78 +1,44 @@
-import unicodedata
+"""Guichê Web — o CloudFront deles barra cliente que não seja navegador.
 
-import discord
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
+A página de busca é um Vue simples: em vez de raspar os cards, lê a lista que
+ela já carregou em `app_gw.eventos`.
+"""
+from .datas import parse_periodo
+from .evento import Evento
+from .helpers import canonizar_cidade, slug
+from .navegador import esperar
+from .rede import LayoutMudou
 
-from .helpers import logger, evento_key, cancelavel_sleep, titulo_bloqueado
+NOME = "Guichê Web"
+BASE_URL = "https://www.guicheweb.com.br"
+IMAGENS = "https://s3.guicheweb.com.br/imagenseventos/"
 
 
-def cidade_para_slug(cidade):
-    slug = unicodedata.normalize("NFD", cidade)
-    slug = "".join(c for c in slug if unicodedata.category(c) != "Mn")
-    slug = slug.lower().strip().replace(" ", "-")
-    return slug
+def termo(cidade: str) -> str:
+    """Termo de busca. "balneario-camboriu" não devolve nada no site, mas
+    "camboriu" traz as duas cidades."""
+    return "camboriu" if cidade == "Balneário Camboriú" else slug(cidade)
 
 
-async def buscar_guicheweb(canal, cidade, driver, cancelar, eventos_enviados):
-    slug = cidade_para_slug(cidade)
-    url = f"https://www.guicheweb.com.br/pesquisa/{slug}"
-    driver.get(url)
+def buscar(driver, alvo, cancelar) -> list[Evento]:
+    driver.get(f"{BASE_URL}/pesquisa/{alvo}")
+    brutos = esperar(
+        lambda: driver.execute_script("return window.app_gw && app_gw.loaded ? app_gw.eventos : null"),
+        cancelar,
+    )
+    if brutos is None:
+        if cancelar.is_set():
+            return []
+        raise LayoutMudou("a página não carregou a lista de eventos")
 
-    try:
-        WebDriverWait(driver, 8).until(lambda d:
-            d.find_elements(By.CSS_SELECTOR, "a.text-reset .Card") or
-            d.find_elements(By.XPATH, "//*[contains(text(),'NENHUM EVENTO')]")
-        )
-    except Exception as e:
-        logger.info(f"GuicheWeb: timeout aguardando cards em {cidade}: {e}")
-        return 0
-
-    await cancelavel_sleep(1, cancelar)
-    if cancelar.is_set():
-        return 0
-
-    total = 0
-    try:
-        cards = driver.find_elements(By.CSS_SELECTOR, "a.text-reset")
-        for card in cards:
-            if cancelar.is_set():
-                return total
-            try:
-                href   = card.get_attribute("href") or ""
-                if not href:
-                    continue
-                nome   = card.find_element(By.CSS_SELECTOR, "h6.Title").text.strip()
-                if titulo_bloqueado(nome):
-                    continue
-                cidade_card = card.find_element(By.CSS_SELECTOR, ".Cidade").text.strip()
-                data   = card.find_element(By.CSS_SELECTOR, ".Data").text.strip()
-                imagem = card.find_element(By.CSS_SELECTOR, "img.card-img-top").get_attribute("src")
-
-                key = evento_key(nome, data)
-                if key in eventos_enviados:
-                    continue
-                eventos_enviados.add(key)
-
-                embed = discord.Embed(
-                    title=f"🎟️ {nome}",
-                    description=f"**📅 Data:** {data}\n**📍 Local:** {cidade_card}",
-                    color=0xE8431A,
-                    url=href
-                )
-                if imagem:
-                    embed.set_image(url=imagem)
-                embed.add_field(name="🔗 Link", value=f"[🎟️ Comprar ingresso]({href})", inline=False)
-                embed.set_footer(text="Guichê Web")
-
-                await canal.send(embed=embed)
-                total += 1
-                await cancelavel_sleep(0.5, cancelar)
-
-            except Exception as e:
-                logger.warning(f"GuicheWeb: erro ao processar card em {cidade}: {e}")
-                continue
-    except Exception as e:
-        logger.warning(f"GuicheWeb: erro geral ao buscar {cidade}: {e}")
-
-    return total
+    eventos = []
+    for e in brutos:
+        continuo = e.get("evento_continuo") == "S"   # sem data fixa
+        inicio, fim = (None, None) if continuo else parse_periodo(e.get("data") or "")
+        eventos.append(Evento(
+            nome=(e.get("nome") or "").strip(), site=NOME, link=e.get("url_amigavel") or "",
+            data=inicio, data_fim=fim, local=(e.get("local") or "").strip(),
+            cidade=canonizar_cidade(e.get("cidade") or ""),
+            imagem=IMAGENS + e["img"] if e.get("img") else "",
+        ))
+    return eventos

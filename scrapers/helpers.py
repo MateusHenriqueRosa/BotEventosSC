@@ -1,27 +1,18 @@
-import asyncio
+"""Utilitários de texto, cidade, casa, título e preço compartilhados."""
 import logging
 import re
 import unicodedata
 
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.chrome.service import Service
-from webdriver_manager.chrome import ChromeDriverManager
-
 logger = logging.getLogger("bot_eventos")
 
 
-def evento_key(nome: str, data: str) -> str:
-    nome_norm = unicodedata.normalize("NFD", nome.lower().strip())
-    nome_norm = "".join(c for c in nome_norm if unicodedata.category(c) != "Mn")
-    return f"{nome_norm}|{data.strip()}"
-
-
 def normalizar_texto(texto: str) -> str:
+    """Minúsculo e sem acento, para comparar."""
     texto = unicodedata.normalize("NFD", texto.lower().strip())
     return "".join(c for c in texto if unicodedata.category(c) != "Mn")
 
 
+# ── Título ─────────────────────────────────────────────────────────────────
 # Categorias de evento que NÃO interessam (stand-up, teatro, fisiculturismo).
 # O regex é aplicado sobre o texto normalizado (minúsculo, sem acento) e casa
 # apenas com o TÍTULO do evento — nunca com o local/venue.
@@ -32,31 +23,24 @@ PADRAO_TITULO_BLOQUEADO = re.compile(
     r"|\bbody\s?build\w*"        # bodybuilder, bodybuilding, body building
 )
 
+# Produtos vendidos ao lado da festa, mas que não são a festa.
+PADRAO_NAO_E_EVENTO = re.compile(r"\bestacionamento\b|\btrans?lado\b|\btransfer\b|\bexcursao\b")
+
 
 def titulo_bloqueado(titulo: str) -> bool:
     """True se o TÍTULO do evento contém categoria indesejada (stand-up,
     teatro, fisiculturismo/bodybuilder). Use só no nome do evento."""
-    if not titulo:
-        return False
-    return bool(PADRAO_TITULO_BLOQUEADO.search(normalizar_texto(titulo)))
+    return bool(titulo) and bool(PADRAO_TITULO_BLOQUEADO.search(normalizar_texto(titulo)))
 
 
-def extrair_cidade(texto: str) -> str:
-    for separador_uf in ["/SC", ", SC", " - SC"]:
-        if separador_uf in texto:
-            parte = texto.split(separador_uf)[0]
-            if " - " in parte:
-                return parte.rsplit(" - ", 1)[-1].strip()
-            if ", " in parte:
-                return parte.rsplit(", ", 1)[-1].strip()
-            return parte.strip()
-    return ""
+def nao_e_evento(titulo: str) -> bool:
+    """True para estacionamento, translado e afins vendidos como 'evento'."""
+    return bool(titulo) and bool(PADRAO_NAO_E_EVENTO.search(normalizar_texto(titulo)))
 
 
+# ── Cidade ─────────────────────────────────────────────────────────────────
 # Nomes canônicos (com acento) das cidades-alvo, indexados pela forma
-# normalizada (sem acento). Alguns sites — como o Ingresso Nacional — fazem
-# busca textual sensível a acento, então "Itajai" não casa com "Itajaí".
-# Também mapeamos bairros conhecidos para a cidade correspondente.
+# normalizada. Também mapeamos bairros conhecidos para a cidade correspondente.
 CIDADES_CANONICAS = {
     "florianopolis": "Florianópolis",
     "brusque": "Brusque",
@@ -66,16 +50,24 @@ CIDADES_CANONICAS = {
     "itapema": "Itapema",
     "porto belo": "Porto Belo",
     "itajai": "Itajaí",
-    # bairros tratados como a cidade
+    # apelidos e bairros tratados como a cidade
+    "bc": "Balneário Camboriú",
+    "floripa": "Florianópolis",
     "praia brava": "Itajaí",
     "praia brava itajai": "Itajaí",
 }
 
+_UF_SUFIXO = re.compile(r"\s*[-–—,/·•(]\s*(?:sc|santa catarina)\)?\s*$", re.IGNORECASE)
+
 
 def canonizar_cidade(cidade: str) -> str:
-    """Retorna o nome canônico (com acento) da cidade, ou o próprio texto
-    se não estiver no mapa. Corrige buscas sensíveis a acento."""
-    return CIDADES_CANONICAS.get(normalizar_texto(cidade), cidade.strip())
+    """Nome canônico (com acento) da cidade, tirando a UF se vier junto.
+
+    "Itajai", "ITAJAI/SC" e "Itajaí - SC" -> "Itajaí". Cidade fora do mapa
+    volta como veio (sem a UF).
+    """
+    limpa = _UF_SUFIXO.sub("", (cidade or "").strip()).strip()
+    return CIDADES_CANONICAS.get(normalizar_texto(limpa), limpa)
 
 
 def eh_cidade(termo: str) -> bool:
@@ -83,6 +75,12 @@ def eh_cidade(termo: str) -> bool:
     return normalizar_texto(termo or "") in CIDADES_CANONICAS
 
 
+def slug(texto: str) -> str:
+    """'Balneário Camboriú' -> 'balneario-camboriu'"""
+    return re.sub(r"[^0-9a-z]+", "-", normalizar_texto(texto)).strip("-")
+
+
+# ── Casa ───────────────────────────────────────────────────────────────────
 # Palavras curtas ignoradas ao procurar uma casa ("bar do zé" -> ["bar", "ze"])
 _STOPWORDS_CASA = {"de", "da", "do", "das", "dos", "e", "o", "a", "os", "as", "em", "no", "na"}
 
@@ -112,42 +110,18 @@ def casa_match(texto: str, tokens: list[str]) -> bool:
     return all(re.search(rf"(?<![0-9a-z]){re.escape(t)}", alvo) for t in tokens)
 
 
-def cidade_match(texto: str, cidades_norm: dict) -> str | None:
-    texto_norm = normalizar_texto(texto)
-    for cn, c_orig in sorted(cidades_norm.items(), key=lambda x: len(x[0]), reverse=True):
-        if cn in texto_norm:
-            return c_orig
-    return None
+# ── Preço ──────────────────────────────────────────────────────────────────
+PRECO_RE = re.compile(r"R\$\s*\d{1,3}(?:\.?\d{3})*,\d{2}")
 
 
-async def cancelavel_sleep(segundos: float, cancelar: asyncio.Event):
-    try:
-        await asyncio.wait_for(cancelar.wait(), timeout=segundos)
-    except asyncio.TimeoutError:
-        pass
+def preco_para_float(texto: str):
+    """'R$ 1.234,56' -> 1234.56 (None se não for um preço)."""
+    m = PRECO_RE.search(texto or "")
+    if not m:
+        return None
+    return float(m.group(0).replace("R$", "").strip().replace(".", "").replace(",", "."))
 
 
-def criar_driver() -> webdriver.Chrome:
-    chrome_options = Options()
-    chrome_options.add_argument("--headless=new")
-    chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--disable-dev-shm-usage")
-    chrome_options.add_argument("--disable-gpu")
-    chrome_options.add_argument("--disable-extensions")
-    chrome_options.add_argument("--disable-background-networking")
-    chrome_options.add_argument("--disable-software-rasterizer")
-    chrome_options.add_argument("--window-size=1920,1080")
-    chrome_options.add_argument(
-        "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
-    )
-    service = Service(ChromeDriverManager().install())
-    return webdriver.Chrome(service=service, options=chrome_options)
-
-
-def resetar_driver(driver: webdriver.Chrome):
-    try:
-        driver.delete_all_cookies()
-        driver.get("about:blank")
-    except Exception as e:
-        logger.warning(f"Erro ao resetar driver: {e}")
+def formatar_preco(valor: float) -> str:
+    """1234.56 -> 'R$ 1.234,56'"""
+    return "R$ " + f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")

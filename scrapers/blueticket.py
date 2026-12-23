@@ -1,145 +1,65 @@
-import re
+"""Blueticket — SPA que só responde a navegador, então usa Chrome.
+
+O filtro de cidade do site trabalha por REGIÃO: Itajaí, Brusque, BC, Blumenau
+etc. devolvem exatamente a mesma lista. Por isso basta uma carga por região,
+e não uma por cidade.
+"""
 import urllib.parse
 
-import discord
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
+from .datas import parse_periodo
+from .evento import Evento
+from .helpers import canonizar_cidade
+from .navegador import esperar
+from .rede import LayoutMudou
 
-from .helpers import logger, evento_key, normalizar_texto, cancelavel_sleep, titulo_bloqueado
-
+NOME = "Blueticket"
 BASE_URL = "https://www.blueticket.com.br"
-
 CATEGORIAS = ["Baladas", "Festivais", "Shows Nacionais"]
 
-
-async def _scrape_blueticket_categoria(canal, cidade, cidade_norm, categoria, driver, cancelar, eventos_enviados):
-    cidade_param = urllib.parse.quote(f"{cidade}, SC")
-    cat_param = urllib.parse.quote(categoria)
-    url = f"{BASE_URL}/search?q=&category={cat_param}&city={cidade_param}"
-    driver.get(url)
-
-    try:
-        WebDriverWait(driver, 10).until(lambda d:
-            d.find_elements(By.CSS_SELECTOR, "a.event-card") or
-            d.find_elements(By.XPATH, "//*[contains(text(),'Nenhuma experiência')]")
-        )
-    except Exception as e:
-        logger.info(f"Blueticket: timeout aguardando cards em {cidade}/{categoria}: {e}")
-        return 0
-
-    await cancelavel_sleep(1, cancelar)
-    if cancelar.is_set():
-        return 0
-
-    total = 0
-    try:
-        cards = driver.find_elements(By.CSS_SELECTOR, "a.event-card")
-        for card in cards:
-            if cancelar.is_set():
-                return total
-            try:
-                href = card.get_attribute("href") or ""
-                if not href:
-                    continue
-                if href.startswith("/"):
-                    href = f"{BASE_URL}{href}"
-
-                nome = ""
-                try:
-                    nome = card.find_element(By.CSS_SELECTOR, ".event-title").text.strip()
-                except Exception:
-                    pass
-                if not nome:
-                    continue
-                if titulo_bloqueado(nome):
-                    continue
-
-                local = ""
-                try:
-                    local = card.find_element(By.CSS_SELECTOR, ".event-location").text.strip()
-                except Exception:
-                    pass
-
-                cidade_evento = ""
-                try:
-                    cidade_evento = card.find_element(By.CSS_SELECTOR, ".event-city").text.strip()
-                except Exception:
-                    pass
-
-                # Filtrar: só aceitar eventos da cidade buscada
-                if cidade_evento:
-                    # ".event-city" vem como "Florianópolis • SC" — extrair só o nome
-                    cidade_card = cidade_evento.split("•")[0].strip()
-                    if normalizar_texto(cidade_card) != cidade_norm:
-                        continue
-                else:
-                    # Sem info de cidade, pular o card
-                    continue
-
-                data = ""
-                try:
-                    data = card.find_element(By.CSS_SELECTOR, ".event-date").text.strip()
-                except Exception:
-                    pass
-
-                hora = ""
-                try:
-                    hora = card.find_element(By.CSS_SELECTOR, ".event-hour").text.strip()
-                except Exception:
-                    pass
-
-                link_imagem = None
-                try:
-                    bg = card.find_element(By.CSS_SELECTOR, ".v-image__image").get_attribute("style")
-                    match = re.search(r'url\(["\']?(https?://[^"\')\s]+)["\']?\)', bg)
-                    if match:
-                        link_imagem = match.group(1)
-                except Exception:
-                    pass
-
-                key = evento_key(nome, data)
-                if key in eventos_enviados:
-                    continue
-                eventos_enviados.add(key)
-
-                data_display = f"{data} às {hora}" if hora else data
-                local_display = f"{local} — {cidade_evento}" if cidade_evento else local
-
-                embed = discord.Embed(
-                    title=f"🪩 {nome}",
-                    description=f"**📅 Data:** {data_display}\n**📍 Local:** {local_display}\n**🏷️ Categoria:** {categoria}",
-                    color=0x1DA1F2,
-                    url=href
-                )
-                if link_imagem:
-                    embed.set_image(url=link_imagem)
-                embed.add_field(name="🔗 Link", value=f"[🎟️ Comprar ingresso]({href})", inline=False)
-                embed.set_footer(text="Blueticket")
-
-                await canal.send(embed=embed)
-                total += 1
-                await cancelavel_sleep(0.5, cancelar)
-
-            except Exception as e:
-                logger.warning(f"Blueticket: erro ao processar card em {cidade}/{categoria}: {e}")
-                continue
-    except Exception as e:
-        logger.warning(f"Blueticket: erro geral ao buscar {cidade}/{categoria}: {e}")
-
-    return total
+_JS_CARDS = """
+const t = (c, s) => (c.querySelector(s)?.innerText || '').trim();
+return {
+  cards: [...document.querySelectorAll('a.event-card')].map(c => ({
+    link: c.href, nome: t(c, '.event-card__title'), local: t(c, '.event-card__venue'),
+    cidade: t(c, '.event-card__city'), data: t(c, '.event-card__date'), hora: t(c, '.event-card__time'),
+    imagem: c.querySelector('img')?.src || '',
+  })),
+  vazio: document.body.innerText.includes('Nenhum evento'),
+};
+"""
 
 
-async def buscar_blueticket(canal, cidade, driver, cancelar, eventos_enviados):
-    await canal.send(f"🔵 **Blueticket** em **{cidade}**")
-    cidade_norm = normalizar_texto(cidade)
-    total = 0
+def regiao(cidade: str) -> str:
+    """Cidade que representa a região na busca do site."""
+    return "Florianópolis" if cidade == "Florianópolis" else "Itajaí"
 
+
+def buscar(driver, alvo, cancelar) -> list[Evento]:
+    eventos = {}
     for categoria in CATEGORIAS:
         if cancelar.is_set():
-            return total
-        n = await _scrape_blueticket_categoria(canal, cidade, cidade_norm, categoria, driver, cancelar, eventos_enviados)
-        total += n
+            break
+        params = urllib.parse.urlencode({"q": "", "category": categoria, "city": f"{alvo}, SC"})
+        driver.get(f"{BASE_URL}/search?{params}")
 
-    if total == 0 and not cancelar.is_set():
-        await canal.send(f"⚠️ Nenhum evento encontrado na Blueticket para {cidade}")
-    return total
+        def pronto():
+            r = driver.execute_script(_JS_CARDS)
+            return r if r["cards"] or r["vazio"] else None
+
+        r = esperar(pronto, cancelar)
+        if r is None:
+            if cancelar.is_set():
+                break
+            raise LayoutMudou(f"nenhum card em {categoria}")
+        if r["cards"] and not any(c["nome"] for c in r["cards"]):
+            raise LayoutMudou("os cards existem, mas o título mudou de lugar")
+
+        for c in r["cards"]:
+            inicio, fim = parse_periodo(c["data"])
+            # O mesmo evento aparece em mais de uma categoria: fica a primeira
+            eventos.setdefault(c["link"], Evento(
+                nome=c["nome"], site=NOME, link=c["link"], data=inicio, data_fim=fim,
+                hora=c["hora"], local=c["local"], cidade=canonizar_cidade(c["cidade"]),
+                categoria=categoria, imagem=c["imagem"],
+            ))
+    return list(eventos.values())

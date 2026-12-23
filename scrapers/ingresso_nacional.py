@@ -1,185 +1,65 @@
-import discord
-from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
+"""Ingresso Nacional — um JSON público com todos os eventos do site.
 
-from .helpers import logger, evento_key, cancelavel_sleep, titulo_bloqueado
+É o mesmo arquivo que a página inicial carrega (o campo de busca só filtra
+essa lista no navegador), então uma requisição cobre todas as cidades. O
+servidor redireciona quem chega sem Referer do próprio site.
+"""
+from datetime import datetime
 
+from .datas import parse_periodo
+from .evento import Evento
+from .helpers import canonizar_cidade
+from .rede import LayoutMudou, baixar_json
+
+NOME = "Ingresso Nacional"
 BASE_URL = "https://www.ingressonacional.com.br"
 CDN_URL = "https://cdnin.blob.core.windows.net/cdn"
 
-# Os cards não têm href — o site monta a URL na função direcionar(evento, urlEvento).
-# Este JS espelha essa lógica. As rotas do ui-router são:
-#   evento -> /evento/:idEvento/:nomeEvento
-#   casa   -> /{nomeCasa}
-# Um card com IDCategoria == 0 é uma CASA (usa UrlCasa); os demais são EVENTOS.
-# Usar a rota de casa para um evento cai na home — era o bug antigo.
-_JS_LINK_EVENTO = r"""
-var scope = angular.element(arguments[0]).scope();
-if (!scope || !scope.evento) return '';
-var e = scope.evento, base = arguments[1];
-var id = String(e.IDEvento || '');
-if (String(e.IDCategoria) === '0') {
-    if (id === '1051') return base + '/artico';
-    if (id === '1086') return base + '/artico/gratidao';
-    if (id === '1088') return base + '/artico/rj';
-    return e.UrlCasa ? base + '/' + e.UrlCasa : '';
-}
-if (id === '9992') return base + '/camaroteae';
-if (id === '17096') return base + '/expointer';
-return (id && e.urlEvento) ? base + '/evento/' + id + '/' + e.urlEvento : '';
-"""
+# IDCategoria do site. As ausentes (3 e 4: esporte, curso, feira, exposição)
+# ficam de fora: o bot é de balada, festa e show.
+CATEGORIAS = {"0": "Casa", "1": "Show", "2": "Balada", "7": "Réveillon"}
+
+# Casa que preenche o campo "local" com slogan em vez do nome
+LOCAIS = {"Entre o sol e a lua, você": "Isla Praia Brava"}
 
 
-async def buscar_ingressonacional(canal, cidade, driver, cancelar, eventos_enviados):
-    driver.get(BASE_URL)
-    await cancelavel_sleep(3, cancelar)
-    if cancelar.is_set():
-        return 0
+def link_do_evento(e: dict) -> str:
+    """Monta a URL como a função direcionar() do site.
 
-    driver.execute_script(
-        "document.querySelectorAll('[class*=wbot], [class*=chat-widget], [class*=cookie]')"
-        ".forEach(el => el.style.display='none')"
+    IDCategoria 0 é a página de uma CASA (/{UrlCasa}); o resto é evento
+    (/evento/{id}/{slug}). Usar a rota de casa para um evento cai na home.
+    """
+    if e["IDCategoria"] == "0":
+        return f"{BASE_URL}/{e['UrlCasa']}" if e.get("UrlCasa") else ""
+    return f"{BASE_URL}/evento/{e['IDEvento']}/{e.get('urlEvento') or ''}"
+
+
+async def buscar(http, _alvo) -> list[Evento]:
+    dados = await baixar_json(
+        http, f"{BASE_URL}/api/paginas/eventos.php", headers={"Referer": f"{BASE_URL}/"}
     )
+    brutos = (dados.get("sucesso") or {}).get("eventos")
+    if not brutos:
+        raise LayoutMudou("JSON sem a lista de eventos")
 
-    try:
-        search_box = WebDriverWait(driver, 10).until(
-            EC.element_to_be_clickable(
-                (By.CSS_SELECTOR, "input[placeholder*='Pesquise'], input[placeholder*='busca']")
-            )
-        )
-    except Exception:
-        try:
-            search_box = driver.execute_script(
-                "return [...document.querySelectorAll('input')].find(i => i.offsetParent !== null && i.type !== 'hidden')"
-            )
-            if not search_box:
-                raise Exception("nenhum input visível")
-        except Exception as e:
-            logger.warning(f"Ingresso Nacional: campo de busca não encontrado para {cidade}: {e}")
-            return 0
-
-    try:
-        driver.execute_script("arguments[0].scrollIntoView({block:'center'})", search_box)
-        search_box.click()
-        search_box.clear()
-        search_box.send_keys(cidade)
-    except Exception:
-        driver.execute_script(
-            "arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new Event('input', {bubbles:true}))",
-            search_box, cidade
-        )
-
-    await cancelavel_sleep(2, cancelar)
-    if cancelar.is_set():
-        return 0
-
-    try:
-        search_box.send_keys(Keys.RETURN)
-    except Exception:
-        driver.execute_script(
-            "arguments[0].closest('form')?.submit() || arguments[0].dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))",
-            search_box
-        )
-
-    await cancelavel_sleep(3, cancelar)
-    if cancelar.is_set():
-        return 0
-
-    total = 0
-    try:
-        WebDriverWait(driver, 8).until(
-            lambda d: d.find_elements(By.CSS_SELECTOR, "div.col-sm-6.col-md-3.animated")
-                      or d.find_elements(By.XPATH, "//*[contains(text(),'Nenhum evento')]")
-        )
-    except Exception:
-        logger.info(f"Ingresso Nacional: timeout aguardando cards em {cidade}")
-        return 0
-
-    await cancelavel_sleep(1, cancelar)
-
-    try:
-        cards = driver.find_elements(By.CSS_SELECTOR, "div.col-sm-6.col-md-3.animated")
-
-        for card in cards:
-            if cancelar.is_set():
-                return total
-            try:
-                nome = ""
-                try:
-                    nome = card.find_element(By.CSS_SELECTOR, "h2.ng-binding").text.strip()
-                except Exception:
-                    try:
-                        nome = card.find_element(By.TAG_NAME, "h2").text.strip()
-                    except Exception:
-                        continue
-                if not nome:
-                    continue
-                if titulo_bloqueado(nome):
-                    continue
-
-                data = ""
-                try:
-                    data = card.find_element(By.CSS_SELECTOR, "span.ng-binding").text.strip()
-                except Exception:
-                    pass
-
-                cidade_card = ""
-                try:
-                    h4_elements = card.find_elements(By.CSS_SELECTOR, "h4.ng-binding")
-                    if h4_elements:
-                        cidade_card = h4_elements[-1].text.strip()
-                except Exception:
-                    pass
-
-                link_imagem = None
-                try:
-                    img = card.find_element(By.CSS_SELECTOR, "img.img-responsive")
-                    link_imagem = img.get_attribute("ng-src") or img.get_attribute("src")
-                except Exception:
-                    pass
-
-                link = ""
-                try:
-                    link = driver.execute_script(_JS_LINK_EVENTO, card, BASE_URL) or ""
-                except Exception:
-                    pass
-
-                key = evento_key(nome, data)
-                if key in eventos_enviados:
-                    continue
-                eventos_enviados.add(key)
-
-                desc_parts = []
-                if data:
-                    desc_parts.append(f"**📅 Data:** {data}")
-                if cidade_card:
-                    desc_parts.append(f"**📍 Local:** {cidade_card}")
-                else:
-                    desc_parts.append(f"**📍 Local:** {cidade}")
-
-                embed = discord.Embed(
-                    title=f"🎭 {nome}",
-                    description="\n".join(desc_parts),
-                    color=0x5865F2,
-                    url=link or ""
-                )
-                if link_imagem:
-                    embed.set_image(url=link_imagem)
-                if link:
-                    embed.add_field(name="🔗 Link", value=f"[🎟️ Comprar ingresso]({link})", inline=False)
-                embed.set_footer(text="Ingresso Nacional")
-
-                await canal.send(embed=embed)
-                total += 1
-                await cancelavel_sleep(1, cancelar)
-
-            except Exception as e:
-                logger.warning(f"Ingresso Nacional: erro ao processar card em {cidade}: {e}")
-                continue
-
-    except Exception as e:
-        logger.warning(f"Ingresso Nacional: erro ao buscar eventos em {cidade}: {e}")
-
-    return total
+    eventos = []
+    for e in brutos:
+        if e.get("Estado") != "SC" or e.get("IDCategoria") not in CATEGORIAS or e.get("Cancelado"):
+            continue
+        # "Mes" traz o intervalo ("23 à 24 Set"); DataOrdem, o 1º dia com o ano certo.
+        inicio, fim = parse_periodo(e.get("Mes") or "")
+        if e.get("DataOrdem"):
+            inicio = datetime.strptime(e["DataOrdem"], "%Y%m%d").date()
+        local = (e.get("Local") or "").strip()
+        eventos.append(Evento(
+            nome=e["Nome"].strip(),
+            site=NOME,
+            link=link_do_evento(e),
+            data=inicio,
+            data_fim=fim,
+            local=LOCAIS.get(local, local) or (e["Nome"].strip() if e["IDCategoria"] == "0" else ""),
+            cidade=canonizar_cidade(e.get("Cidade") or ""),
+            categoria=CATEGORIAS[e["IDCategoria"]],
+            imagem=f"{CDN_URL}/{e['ImagemEvento']}" if e.get("ImagemEvento") else "",
+        ))
+    return eventos

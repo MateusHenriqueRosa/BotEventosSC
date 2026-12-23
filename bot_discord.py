@@ -2,8 +2,7 @@ import asyncio
 import logging
 import os
 import re
-import urllib.parse
-from datetime import date
+from dataclasses import dataclass, field, replace
 
 import discord
 from discord.ext import commands
@@ -11,37 +10,26 @@ from dotenv import load_dotenv
 
 from scrapers import (
     JANELA_DIAS,
+    SITE_POR_NOME,
     SITES,
-    ColetorCanal,
-    buscar_aquitemingressos,
-    buscar_bilheteriadigital,
-    buscar_blueticket,
-    buscar_eticketcenter,
-    buscar_guicheweb,
-    buscar_ingressodigital,
-    buscar_ingressonacional,
-    buscar_minhaentrada,
-    buscar_pensanoevento,
+    Evento,
+    Resultado,
+    buscar_precos,
     canonizar_cidade,
-    cancelavel_sleep,
     casa_match,
     cidades_da_casa,
-    criar_driver,
+    coletar,
     dentro_da_janela,
     eh_cidade,
-    nomes_das_casas,
-    extrair_detalhes,
     fim_da_janela,
-    formatar_data_br,
     formatar_preco,
-    parse_data_evento,
-    resetar_driver,
+    hoje_br,
+    montar_embed,
+    nomes_das_casas,
     resumo_precos,
+    site_do_link,
     tokens_casa,
 )
-
-# Domínios de ingresso aceitos pelo !detalhes (os mesmos 9 sites da automação)
-DOMINIOS_PERMITIDOS = {url for _, url in SITES}
 
 load_dotenv()
 
@@ -54,8 +42,8 @@ try:
 except ValueError:
     CANAL_ID = 0
 MAX_BUSCAS_SIMULTANEAS = 2
-# O !recentes abre uma página por evento pra ler os preços — limite pra não
-# transformar o comando numa espera de vários minutos.
+# Páginas abertas no Chrome por !recentes para ler preço. Os sites que
+# entregam o preço no HTML não contam: são lidos todos, em paralelo.
 MAX_DETALHES_RECENTES = 12
 
 cidades = ["Florianópolis", "Brusque", "Blumenau", "Balneário Camboriú", "Camboriú", "Itapema", "Porto Belo", "Itajaí"]
@@ -67,161 +55,145 @@ intents.message_content = True
 bot = commands.Bot(command_prefix='!', intents=intents)
 
 
-def parse_cidades(args: str) -> list[str]:
-    if not args or not args.strip():
-        return []
-    return [c.strip() for c in args.split(";") if c.strip()]
+# ── O que o usuário pediu ──────────────────────────────────────────────────
+@dataclass
+class Alvo:
+    """O argumento do comando, já interpretado.
 
-
-def classificar_alvo(args: str) -> tuple[str, list[str], list[str], list[str]]:
-    """Decide se o que o usuário digitou é cidade ou nome de casa/festa.
-
-    Devolve (modo, cidades, tokens, casas_conhecidas):
-      "padrao"     -> sem argumento; todas as cidades padrão
-      "cidade"     -> uma ou mais cidades conhecidas (separadas por ';')
-      "casa"       -> casa mapeada em casas.json: busca só na cidade dela
-      "casa_ampla" -> casa desconhecida: varre todas as cidades (lento)
-
-    O mapa de casas é só uma otimização — casa fora dele continua sendo
-    encontrada, só que varrendo tudo.
+    `grupos` tem uma lista de tokens por casa digitada; o evento precisa casar
+    com UMA delas ("viva;surreal" traz as duas casas). Vazio = sem filtro.
     """
-    itens = parse_cidades(args)
+    modo: str                      # padrao | cidade | casa | casa_ampla
+    cidades: list[str]
+    grupos: list[list[str]] = field(default_factory=list)
+    casas: list[str] = field(default_factory=list)
+
+    def aceita(self, ev: Evento) -> bool:
+        return not self.grupos or any(
+            casa_match(ev.nome, g) or casa_match(ev.local, g) for g in self.grupos
+        )
+
+    def descricao(self) -> str:
+        nomes = " · ".join(self.casas[:5])
+        return f"{nomes} e mais {len(self.casas) - 5}" if len(self.casas) > 5 else nomes
+
+
+def classificar_alvo(args: str | None) -> Alvo:
+    """Separa cidades de casas no que foi digitado (itens divididos por ';').
+
+      "padrao"     -> sem argumento: todas as cidades padrão
+      "cidade"     -> só cidades conhecidas
+      "casa"       -> casa do mapa (casas.json), ou casa + cidade explícita
+      "casa_ampla" -> casa desconhecida: procura em todas as cidades
+    """
+    itens = [i.strip() for i in (args or "").split(";") if i.strip()]
     if not itens:
-        return "padrao", list(cidades), [], []
-    if all(eh_cidade(i) for i in itens):
-        return "cidade", [canonizar_cidade(i) for i in itens], [], []
+        return Alvo("padrao", list(cidades))
 
-    tokens = tokens_casa(args)
-    cidades_conhecidas = cidades_da_casa(args)
-    if cidades_conhecidas:
-        return "casa", cidades_conhecidas, tokens, nomes_das_casas(args)
-    return "casa_ampla", list(cidades), tokens, []
+    pedidas = [canonizar_cidade(i) for i in itens if eh_cidade(i)]
+    casas = [i for i in itens if not eh_cidade(i)]
+    if not casas:
+        return Alvo("cidade", list(dict.fromkeys(pedidas)))
+
+    grupos = [g for g in map(tokens_casa, casas) if g]
+    if pedidas:                                   # "Itajaí;viva": o usuário já disse onde
+        return Alvo("casa", list(dict.fromkeys(pedidas)), grupos, casas)
+
+    onde = [cidades_da_casa(c) for c in casas]
+    if not all(onde):
+        return Alvo("casa_ampla", list(cidades), grupos)
+    nomes = [n for c in casas for n in nomes_das_casas(c)]
+    return Alvo("casa", list(dict.fromkeys(c for cs in onde for c in cs)), grupos, nomes)
 
 
-def evento_casa_match(evento: dict, tokens: list[str]) -> bool:
-    """Casa o termo do usuário com o nome do evento OU o local."""
-    if not tokens:
-        return True
-    return casa_match(evento.get("nome", ""), tokens) or casa_match(evento.get("local", ""), tokens)
+# ── Envio ──────────────────────────────────────────────────────────────────
+MAX_EMBEDS_POR_MENSAGEM = 10       # limites do Discord
+MAX_CARACTERES_POR_MENSAGEM = 5800
 
 
-async def _rodar_scrapers(canal, lista, driver, cancelar, eventos_enviados) -> dict[str, int]:
-    """Roda os 9 scrapers para as cidades e devolve a contagem por site.
+async def enviar_embeds(destino, embeds):
+    """Agrupa os embeds em poucas mensagens.
 
-    `canal` pode ser o canal do Discord (publica cada evento na hora) ou um
-    `ColetorCanal` (guarda os eventos e engole as mensagens de status) — é o
-    que permite ao !recentes filtrar antes de publicar.
+    O Discord segura quem manda mais de ~5 mensagens em 5 segundos: um evento
+    por mensagem fazia 90 eventos levarem mais de um minuto só para aparecer.
     """
-    resultados: dict[str, int] = {}
-
-    # ── Ingresso Nacional (por cidade) ─────────────────────────────────
-    await canal.send("🎟️ **Ingresso Nacional**")
-    in_total = 0
-    for cidade in lista:
-        if cancelar.is_set():
-            return resultados
-        await canal.send(f"📍 Pesquisando em: **{cidade}**")
-        n = await buscar_ingressonacional(canal, cidade, driver, cancelar, eventos_enviados)
-        if n == 0 and not cancelar.is_set():
-            await canal.send(f"⚠️ Nenhum evento encontrado no Ingresso Nacional para {cidade}")
-        in_total += n
-    resultados["Ingresso Nacional"] = in_total
-
-    # ── Blueticket + Guichê Web + Pensa no Evento (por cidade) ─────────
-    bt_total = 0
-    gw_total = 0
-    pe_total = 0
-
-    if not cancelar.is_set():
-        for cidade in lista:
-            if cancelar.is_set():
-                break
-
-            resetar_driver(driver)
-            bt_total += await buscar_blueticket(canal, cidade, driver, cancelar, eventos_enviados)
-
-            if cancelar.is_set():
-                break
-            resetar_driver(driver)
-            await canal.send(f"🟠 **Guichê Web** em **{cidade}**")
-            n = await buscar_guicheweb(canal, cidade, driver, cancelar, eventos_enviados)
-            if n == 0 and not cancelar.is_set():
-                await canal.send(f"⚠️ Nenhum evento encontrado no Guichê Web para {cidade}")
-            gw_total += n
-
-            if cancelar.is_set():
-                break
-            resetar_driver(driver)
-            await canal.send(f"🎉 **Pensa no Evento** em **{cidade}**")
-            n = await buscar_pensanoevento(canal, cidade, driver, cancelar, eventos_enviados)
-            if n == 0 and not cancelar.is_set():
-                await canal.send(f"⚠️ Nenhum evento encontrado no Pensa no Evento para {cidade}")
-            pe_total += n
-
-    resultados["Blueticket"] = bt_total
-    resultados["Guichê Web"] = gw_total
-    resultados["Pensa no Evento"] = pe_total
-
-    # ── Sites bulk (busca SC inteira, filtra por cidade) ───────────────
-    bulk_scrapers = [
-        ("Minha Entrada", buscar_minhaentrada),
-        ("Bilheteria Digital", buscar_bilheteriadigital),
-        ("Aqui Tem Ingressos", buscar_aquitemingressos),
-        ("Ingresso Digital", buscar_ingressodigital),
-        ("eTicket Center", buscar_eticketcenter),
-    ]
-
-    for nome_site, scraper_fn in bulk_scrapers:
-        if cancelar.is_set():
-            break
-        resetar_driver(driver)
-        resultados[nome_site] = await scraper_fn(canal, lista, driver, cancelar, eventos_enviados)
-
-    return resultados
+    lote, tamanho = [], 0
+    for e in embeds:
+        # Dois embeds com a mesma URL na mesma mensagem viram um só no Discord
+        repetido = e.url and any(e.url == outro.url for outro in lote)
+        if lote and (len(lote) == MAX_EMBEDS_POR_MENSAGEM or tamanho + len(e) > MAX_CARACTERES_POR_MENSAGEM or repetido):
+            await destino.send(embeds=lote)
+            lote, tamanho = [], 0
+        lote.append(e)
+        tamanho += len(e)
+    if lote:
+        await destino.send(embeds=lote)
 
 
-async def coletar_eventos(lista, driver, cancelar, status=None) -> list[dict]:
-    """Roda os scrapers em modo coleta e devolve os eventos como dicts."""
-    coletor = ColetorCanal(encaminhar_status=status)
-    await _rodar_scrapers(coletor, lista, driver, cancelar, set())
-    return coletor.eventos
+def embed_do_evento(ev: Evento) -> discord.Embed:
+    site = SITE_POR_NOME[ev.site]
+    return montar_embed(ev, site.emoji, site.cor)
 
 
-async def buscar_eventos(canal, cidades_busca: list[str] = None, cancelar: asyncio.Event = None):
-    if cancelar is None:
-        cancelar = asyncio.Event()
-    base = cidades_busca if cidades_busca else cidades
-    lista = [canonizar_cidade(c) for c in base]
-    eventos_enviados: set = set()
+def embed_resumo_sites(r: Resultado) -> discord.Embed:
+    contagem = r.por_site()
+    linhas = []
+    for nome, _ in SITES:
+        if nome in r.erros:
+            linhas.append(f"❌ **{nome}:** {r.erros[nome]}")
+        elif contagem.get(nome):
+            linhas.append(f"✅ **{nome}:** {contagem[nome]}")
+        else:
+            linhas.append(f"➖ **{nome}:** 0")
+    embed = discord.Embed(title="📊 Resumo por Site", description="\n".join(linhas), color=0x00FF00)
+    embed.set_footer(text=f"{len(r.eventos)} eventos em {r.segundos:.0f}s · evento repetido conta no primeiro site")
+    return embed
 
-    await canal.send("🔍 Iniciando busca de eventos...")
-    driver = criar_driver()
 
+# ── Controle de busca ──────────────────────────────────────────────────────
+async def canal_errado(ctx) -> bool:
+    if CANAL_ID and ctx.channel.id != CANAL_ID:
+        await ctx.send("⚠️ Este comando só pode ser usado no canal designado.")
+        return True
+    return False
+
+
+async def executar_busca(ctx, trabalho):
+    """Reserva a vaga do usuário, roda `trabalho(cancelar)` e sempre libera.
+
+    A liberação fica no finally de propósito: se algo falhar no caminho, o
+    usuário não pode ficar preso em "já tem uma busca em andamento".
+    """
+    user_id = ctx.author.id
+    if user_id in buscas_ativas:
+        await ctx.send("⚠️ Você já tem uma busca em andamento. Use `!parar` para cancelá-la antes de iniciar outra.")
+        return
+    if len(buscas_ativas) >= MAX_BUSCAS_SIMULTANEAS:
+        await ctx.send(f"⚠️ Limite de {MAX_BUSCAS_SIMULTANEAS} buscas simultâneas atingido. Aguarde uma busca terminar.")
+        return
+
+    cancelar = buscas_ativas[user_id] = asyncio.Event()
     try:
-        resultados = await _rodar_scrapers(canal, lista, driver, cancelar, eventos_enviados)
-        total_eventos = sum(resultados.values())
-
-        # ── Resumo por site ────────────────────────────────────────────────
-        if not cancelar.is_set():
-            resumo_lines = []
-            for nome_site, _ in SITES:
-                count = resultados.get(nome_site, 0)
-                emoji = "✅" if count > 0 else "➖"
-                resumo_lines.append(f"{emoji} **{nome_site}:** {count}")
-
-            embed_resumo = discord.Embed(
-                title="📊 Resumo por Site",
-                description="\n".join(resumo_lines),
-                color=0x00ff00
-            )
-            await canal.send(embed=embed_resumo)
-            await canal.send(f"✅ Busca concluída! Total de eventos encontrados: **{total_eventos}**")
-
+        await trabalho(cancelar)
     except Exception as e:
-        logger.error(f"Erro na automação: {e}")
-        await canal.send(f"❌ Erro na automação: {str(e)}")
+        logger.exception("Erro na busca")
+        await ctx.send(f"❌ Erro na busca: {e}"[:1900])
     finally:
-        driver.quit()
+        buscas_ativas.pop(user_id, None)
+    if cancelar.is_set():
+        await ctx.send("🛑 Busca cancelada pelo usuário.")
+
+
+async def coletar_alvo(ctx, alvo: Alvo, cancelar) -> tuple[Resultado, list[Evento]]:
+    """Coleta e filtra. Se a casa não apareceu na cidade do mapa, procura nas
+    outras antes de dizer que não achou — o mapa acelera, mas não limita."""
+    r = await coletar(alvo.cidades, cancelar)
+    achados = [ev for ev in r.eventos if alvo.aceita(ev)]
+    if not achados and alvo.modo == "casa" and alvo.cidades != cidades and not cancelar.is_set():
+        await ctx.send(f"🔎 Nada em **{', '.join(alvo.cidades)}**; conferindo as outras cidades...")
+        r = await coletar(cidades, cancelar)
+        achados = [ev for ev in r.eventos if alvo.aceita(ev)]
+    return r, achados
 
 
 @bot.event
@@ -231,98 +203,62 @@ async def on_ready():
     print('------')
 
 
-@bot.command(name='buscar')
+@bot.command(name='buscar', aliases=['eventos'])
 async def buscar(ctx, *, args: str = None):
-    """Comando para iniciar a busca de eventos.
+    """Busca eventos.
 
     Uso:
       !buscar                    → cidades padrão
       !buscar Blumenau           → cidade específica
       !buscar Blumenau;Itajaí    → múltiplas cidades
       !buscar Viva Beach Club    → por casa/festa (aceita parte do nome: "viva")
+      !buscar viva;surreal       → várias casas
     """
-    if CANAL_ID and ctx.channel.id != CANAL_ID:
-        await ctx.send("⚠️ Este comando só pode ser usado no canal designado.")
+    if await canal_errado(ctx):
         return
+    alvo = classificar_alvo(args)
 
-    user_id = ctx.author.id
-
-    if user_id in buscas_ativas:
-        await ctx.send("⚠️ Você já tem uma busca em andamento. Use `!parar` para cancelá-la antes de iniciar outra.")
-        return
-
-    if len(buscas_ativas) >= MAX_BUSCAS_SIMULTANEAS:
-        await ctx.send(f"⚠️ Limite de {MAX_BUSCAS_SIMULTANEAS} buscas simultâneas atingido. Aguarde uma busca terminar.")
-        return
-
-    modo, lista, tokens, casas_conhecidas = classificar_alvo(args)
-
-    cancelar = asyncio.Event()
-    buscas_ativas[user_id] = cancelar
-
-    try:
-        if modo in ("casa", "casa_ampla"):
-            # Não é cidade: filtra pelo nome digitado. Se a casa estiver
-            # mapeada em casas.json, busca só na cidade dela (bem mais rápido).
-            alvo = args.strip()
-            if modo == "casa":
-                await ctx.send(
-                    f"🚀 **{' · '.join(casas_conhecidas)}** fica em **{', '.join(lista)}** — buscando só lá."
-                )
-            else:
-                await ctx.send(
-                    f"🚀 Procurando eventos de **{alvo}**...\n"
-                    "_Essa casa não está no meu mapa, então vou varrer todas as cidades — pode demorar._"
-                )
-            driver = criar_driver()
-            try:
-                todos = await coletar_eventos(lista, driver, cancelar)
-            finally:
-                driver.quit()
-
-            if cancelar.is_set():
-                return
-
-            achados = [e for e in todos if evento_casa_match(e, tokens)]
-            if not achados:
-                onde = ", ".join(lista)
-                await ctx.send(
-                    f"😕 Não encontrei eventos de **{alvo}** em **{onde}**.\n"
-                    f"_(varri {len(todos)} evento(s) — pode não ter nada em cartaz agora, "
-                    f"ou tente um pedaço menor do nome, ex: `!buscar viva`)_"
-                )
-                return
-
-            await ctx.send(f"✅ **{len(achados)}** evento(s) de **{alvo}**:")
-            for ev in achados:
-                await ctx.send(embed=ev["embed"])
+    async def trabalho(cancelar):
+        if alvo.modo == "casa":
+            await ctx.send(f"🚀 Procurando **{alvo.descricao()}** em **{', '.join(alvo.cidades)}**...")
+        elif alvo.modo == "casa_ampla":
+            await ctx.send(f"🚀 Procurando **{args.strip()}** em todas as cidades..."[:1900])
         else:
-            if modo == "cidade":
-                await ctx.send(f"🚀 Buscando eventos em: **{', '.join(lista)}**")
-            else:
-                await ctx.send("🚀 Buscando eventos nas cidades padrão...")
-            await buscar_eventos(ctx.channel, lista if modo == "cidade" else None, cancelar)
-    finally:
-        buscas_ativas.pop(user_id, None)
+            await ctx.send(f"🚀 Buscando em **{', '.join(alvo.cidades)}** — {len(SITES)} sites de uma vez...")
 
-    if cancelar.is_set():
-        await ctx.send("🛑 Busca cancelada pelo usuário.")
+        r, achados = await coletar_alvo(ctx, alvo, cancelar)
+        if cancelar.is_set():
+            return
+        if achados:
+            await enviar_embeds(ctx, [embed_do_evento(ev) for ev in achados])
+            await ctx.send(f"✅ **{len(achados)}** evento(s), em ordem de data.")
+        elif alvo.grupos:
+            await ctx.send(
+                f"😕 Não encontrei eventos de **{args.strip()}**. Pode não ter nada à venda agora, "
+                "ou tente um pedaço menor do nome, ex: `!buscar viva`."[:1900]
+            )
+        else:
+            await ctx.send(f"😕 Nenhum evento encontrado em **{', '.join(alvo.cidades)}**.")
+        if r.erros or not alvo.grupos:
+            await ctx.send(embed=embed_resumo_sites(r))
+
+    await executar_busca(ctx, trabalho)
 
 
-def _linhas_tiers(tiers, limite=8) -> str:
-    """Formata os ingressos de um evento para caber num campo do embed."""
+def _linhas_tiers(tiers, limite=8, tamanho=1024) -> str:
+    """Lista os ingressos sem passar do limite, cortando só entre linhas."""
     linhas = []
     for t in tiers[:limite]:
-        nome = t.get("nome") or "Ingresso"
-        linha = f"• **{nome}** — {t['preco']}"
+        linha = f"• **{t.get('nome') or 'Ingresso'}** — {t['preco']}"
         extras = [e for e in (t.get("lote"), (t.get("taxa") or "").lstrip("+ ").strip()) if e]
         if extras:
             linha += f"  _({' · '.join(extras)})_"
+        if sum(map(len, linhas)) + len(linhas) + len(linha) > tamanho - 40:
+            break
         linhas.append(linha)
-    if len(tiers) > limite:
-        linhas.append(f"… e mais {len(tiers) - limite} opção(ões)")
-    texto = "\n".join(linhas)
-    return texto[:1020] + "…" if len(texto) > 1024 else texto
+    if len(tiers) > len(linhas):
+        linhas.append(f"… e mais {len(tiers) - len(linhas)} opção(ões)")
+    return "\n".join(linhas)
 
 
 @bot.command(name='recentes')
@@ -331,14 +267,12 @@ async def recentes(ctx, *, args: str = None):
 
     Uso:
       !recentes Itajaí            → eventos da cidade nos próximos 4 dias
-      !recentes Viva Beach Club   → filtra por casa/festa
-      !recentes viva              → o mesmo, por pedaço do nome
+      !recentes viva              → filtra por casa/festa (aceita parte do nome)
     """
-    if CANAL_ID and ctx.channel.id != CANAL_ID:
-        await ctx.send("⚠️ Este comando só pode ser usado no canal designado.")
+    if await canal_errado(ctx):
         return
-
-    if not args or not args.strip():
+    alvo = classificar_alvo(args)
+    if alvo.modo == "padrao":
         await ctx.send(
             "ℹ️ O `!recentes` precisa de uma cidade ou casa.\n"
             "Ex: `!recentes Itajaí` · `!recentes Viva Beach Club`\n"
@@ -346,121 +280,56 @@ async def recentes(ctx, *, args: str = None):
         )
         return
 
-    user_id = ctx.author.id
-    if user_id in buscas_ativas:
-        await ctx.send("⚠️ Você já tem uma busca em andamento. Use `!parar` antes de iniciar outra.")
-        return
-    if len(buscas_ativas) >= MAX_BUSCAS_SIMULTANEAS:
-        await ctx.send(f"⚠️ Limite de {MAX_BUSCAS_SIMULTANEAS} buscas simultâneas atingido. Aguarde uma terminar.")
-        return
+    pedido = args.strip()[:200]
+    hoje = hoje_br()
+    periodo = f"{hoje:%d/%m} a {fim_da_janela(hoje):%d/%m}"
 
-    modo, lista, tokens, casas_conhecidas = classificar_alvo(args)
-    alvo = args.strip()
-    hoje = date.today()
-    ate = fim_da_janela(hoje, JANELA_DIAS)
-    periodo = f"{hoje.strftime('%d/%m')} a {ate.strftime('%d/%m')}"
+    async def trabalho(cancelar):
+        onde = "todas as cidades" if alvo.modo == "casa_ampla" else ", ".join(alvo.cidades)
+        quem = f"**{alvo.descricao() or pedido}** em " if alvo.grupos else ""
+        await ctx.send(f"⏰ Procurando {quem}**{onde}**, de **{periodo}**...")
 
-    if modo == "casa":
-        await ctx.send(
-            f"⏰ **{' · '.join(casas_conhecidas)}** fica em **{', '.join(lista)}** — "
-            f"buscando só lá, entre **{periodo}**."
-        )
-    elif modo == "casa_ampla":
-        await ctx.send(
-            f"⏰ Procurando eventos de **{alvo}** entre **{periodo}**...\n"
-            "_Essa casa não está no meu mapa, então vou varrer todas as cidades — pode demorar._"
-        )
-    else:
-        await ctx.send(f"⏰ Procurando eventos em **{', '.join(lista)}** entre **{periodo}**...")
-
-    cancelar = asyncio.Event()
-    buscas_ativas[user_id] = cancelar
-    driver = criar_driver()
-
-    try:
-        eventos_todos = await coletar_eventos(lista, driver, cancelar)
+        r, achados = await coletar_alvo(ctx, alvo, cancelar)
         if cancelar.is_set():
-            await ctx.send("🛑 Busca cancelada pelo usuário.")
+            return
+        proximos = [ev for ev in achados if dentro_da_janela(ev.data, hoje, fim=ev.data_fim)]
+        if not proximos:
+            depois = next((ev for ev in achados if ev.data), None)
+            dica = f"\n_O próximo é **{depois.nome}**, {depois.quando()}._" if depois else ""
+            await ctx.send(f"😴 Nenhum evento de **{pedido}** de **{periodo}**.{dica}"[:1900])
+            if r.erros:
+                await ctx.send(embed=embed_resumo_sites(r))
             return
 
-        # Filtra por casa (quando aplicável) e pela janela de dias
-        candidatos = [e for e in eventos_todos if evento_casa_match(e, tokens)]
-        na_janela = []
-        sem_data = 0
-        for ev in candidatos:
-            d = parse_data_evento(ev["data_texto"], hoje=hoje)
-            if d is None:
-                sem_data += 1
-                continue
-            if dentro_da_janela(d, hoje, JANELA_DIAS):
-                ev["data"] = d
-                na_janela.append(ev)
-        na_janela.sort(key=lambda e: e["data"])
-
-        if not na_janela:
-            extra = f" ({sem_data} sem data legível foram ignorados)" if sem_data else ""
-            await ctx.send(
-                f"😴 Nenhum evento de **{alvo}** entre **{periodo}**.{extra}\n"
-                f"_Achei {len(candidatos)} evento(s) no total, mas fora dessa janela de {JANELA_DIAS} dias._"
-            )
+        await ctx.send(f"🎯 **{len(proximos)}** evento(s). Lendo ingressos e preços...")
+        precos = await buscar_precos([ev.link for ev in proximos], cancelar, MAX_DETALHES_RECENTES)
+        if cancelar.is_set():
             return
 
-        await ctx.send(
-            f"🎯 **{len(na_janela)}** evento(s) entre {periodo}. Buscando ingressos e preços..."
-        )
-
-        # Busca lote/preço de cada evento (limitado, pois abre uma página por evento)
-        tiers_por_evento = []
-        analisados = 0
-        for ev in na_janela:
-            if cancelar.is_set():
-                break
-
-            tiers = []
-            if ev["link"] and analisados < MAX_DETALHES_RECENTES:
-                try:
-                    resetar_driver(driver)
-                    dados = await extrair_detalhes(ev["link"], driver, cancelar)
-                    tiers = dados.get("tiers", [])
-                    analisados += 1
-                except Exception as e:
-                    logger.warning(f"!recentes: falha ao ler preços de {ev['link']}: {e}")
-
+        embeds, tiers_por_evento, sem_leitura = [], [], 0
+        for ev in proximos:
+            tiers = precos.get(ev.link)
+            if not tiers and ev.preco_min:        # o site só mostra o menor preço
+                tiers = [{"nome": "Menor preço", "preco": formatar_preco(ev.preco_min)}]
             if tiers:
                 tiers_por_evento.append(tiers)
-
-            embed = ev["embed"]
-            embed.add_field(
-                name="📅 Quando",
-                value=formatar_data_br(ev["data"]),
-                inline=False,
-            )
-            if tiers:
-                embed.add_field(name="🎫 Ingressos", value=_linhas_tiers(tiers), inline=False)
-            elif analisados >= MAX_DETALHES_RECENTES:
-                embed.add_field(
-                    name="🎫 Ingressos",
-                    value=f"_Use `!detalhes {ev['link']}` para ver os preços._"[:1024],
-                    inline=False,
-                )
+                texto = _linhas_tiers(tiers)
+            elif ev.link and ev.link not in precos:
+                sem_leitura += 1
+                texto = f"_Use `!detalhes {ev.link}` para ver os preços._"
             else:
-                embed.add_field(
-                    name="🎫 Ingressos",
-                    value="_Não consegui ler os preços (vendas fechadas ou exigem login)._",
-                    inline=False,
-                )
-            await ctx.send(embed=embed)
+                texto = "_Não consegui ler os preços (vendas fechadas ou exigem login)._"
+            # O "a partir de" do card sai: a lista de ingressos já diz tudo
+            embed = embed_do_evento(replace(ev, preco_min=None))
+            embed.insert_field_at(0, name="🎫 Ingressos", value=texto[:1024], inline=False)
+            embeds.append(embed)
+        await enviar_embeds(ctx, embeds)
 
-        if cancelar.is_set():
-            await ctx.send("🛑 Busca cancelada pelo usuário.")
-            return
-
-        # ── Resumo com a média de preços ───────────────────────────────
-        stats = resumo_precos(tiers_por_evento)
         linhas = [
             f"🗓️ **Período:** {periodo} ({JANELA_DIAS} dias)",
-            f"🎉 **Eventos:** {len(na_janela)}",
+            f"🎉 **Eventos:** {len(proximos)}",
         ]
+        stats = resumo_precos(tiers_por_evento)
         if stats:
             linhas += [
                 f"🎫 **Ingressos analisados:** {stats['quantidade']}",
@@ -470,60 +339,27 @@ async def recentes(ctx, *, args: str = None):
             ]
         else:
             linhas.append("💰 _Não consegui ler preços em nenhum dos eventos._")
-        if len(na_janela) > MAX_DETALHES_RECENTES:
-            linhas.append(
-                f"\n_Preços lidos dos {MAX_DETALHES_RECENTES} primeiros eventos "
-                f"(use `!detalhes <link>` para os demais)._"
-            )
+        if sem_leitura:
+            linhas.append(f"\n_{sem_leitura} evento(s) ficaram sem leitura de preço para não demorar._")
+        if r.erros:
+            linhas.append(f"\n❌ _Fora do ar agora: {', '.join(r.erros)}._")
 
-        embed_resumo = discord.Embed(
-            title=f"📊 Resumo — {alvo}",
-            description="\n".join(linhas),
-            color=0xFFD700,
-        )
-        embed_resumo.set_footer(text="Média calculada sobre todos os lotes/setores encontrados")
-        await ctx.send(embed=embed_resumo)
+        resumo = discord.Embed(title=f"📊 Resumo — {pedido}"[:256], description="\n".join(linhas), color=0xFFD700)
+        resumo.set_footer(text="Média calculada sobre todos os lotes/setores encontrados")
+        await ctx.send(embed=resumo)
 
-    except Exception as e:
-        logger.error(f"Erro no !recentes ({alvo}): {e}")
-        await ctx.send(f"❌ Erro ao buscar eventos recentes: {e}")
-    finally:
-        driver.quit()
-        buscas_ativas.pop(user_id, None)
+    await executar_busca(ctx, trabalho)
 
 
 @bot.command(name='parar', aliases=['cancelar'])
 async def parar(ctx):
     """Cancela a busca em andamento do usuário."""
-    user_id = ctx.author.id
-
-    if user_id not in buscas_ativas:
+    cancelar = buscas_ativas.get(ctx.author.id)
+    if cancelar is None:
         await ctx.send("ℹ️ Você não tem nenhuma busca em andamento.")
         return
-
-    buscas_ativas[user_id].set()
-    await ctx.send("🛑 Cancelamento solicitado. Aguarde a operação ser interrompida...")
-
-
-@bot.command(name='eventos')
-async def eventos(ctx, *, args: str = None):
-    """Alias para o comando buscar"""
-    await buscar(ctx, args=args)
-
-
-def _site_do_link(link: str) -> str | None:
-    """Retorna o nome do site se o domínio do link for permitido, senão None."""
-    try:
-        host = urllib.parse.urlparse(link).netloc.lower()
-    except Exception:
-        return None
-    host = host.split(":")[0]
-    if host.startswith("www."):
-        host = host[4:]
-    for nome, dominio in SITES:
-        if host == dominio or host.endswith("." + dominio) or host == "www." + dominio:
-            return nome
-    return None
+    cancelar.set()
+    await ctx.send("🛑 Cancelando...")
 
 
 @bot.command(name='detalhes')
@@ -533,73 +369,40 @@ async def detalhes(ctx, *, link: str = None):
     Uso: !detalhes <link do ingresso>
     (o link é o mesmo enviado pela automação nos embeds)
     """
-    if CANAL_ID and ctx.channel.id != CANAL_ID:
-        await ctx.send("⚠️ Este comando só pode ser usado no canal designado.")
+    if await canal_errado(ctx):
         return
-
-    if not link or not link.strip():
+    link = (link or "").strip().strip("<>")
+    if not link:
         await ctx.send("ℹ️ Uso: `!detalhes <link do ingresso>` — cole o link enviado pela automação.")
         return
-
-    link = link.strip().strip("<>")
-    if not re.match(r"^https?://", link, re.IGNORECASE):
+    if not re.match(r"https?://\S+$", link, re.IGNORECASE):
         await ctx.send("⚠️ Envie um link válido começando com `http`.")
         return
-
-    site_nome = _site_do_link(link)
-    if not site_nome:
-        dominios = ", ".join(sorted(DOMINIOS_PERMITIDOS))
+    site = site_do_link(link)
+    if not site:
+        dominios = ", ".join(sorted(d for _, d in SITES))
         await ctx.send(f"⚠️ Só aceito links dos sites consultados pela automação:\n{dominios}")
         return
 
-    await ctx.send(f"🔎 Buscando lotes e preços em **{site_nome}**...")
-
-    driver = criar_driver()
-    cancelar = asyncio.Event()
-    try:
-        dados = await extrair_detalhes(link, driver, cancelar)
-    except Exception as e:
-        logger.error(f"Erro no !detalhes ({link}): {e}")
-        await ctx.send("❌ Não consegui abrir esse link ou ler os ingressos.")
-        return
-    finally:
-        driver.quit()
-
-    tiers = dados.get("tiers", [])
-    if not tiers:
-        await ctx.send(
-            "⚠️ Não encontrei lotes/preços nessa página. "
-            "Pode ser que as vendas ainda não abriram, esgotaram, ou exigem login."
+    async def trabalho(cancelar):
+        await ctx.send(f"🔎 Buscando lotes e preços em **{site}**...")
+        tiers = (await buscar_precos([link], cancelar)).get(link)
+        if cancelar.is_set():
+            return
+        if not tiers:
+            await ctx.send(
+                "⚠️ Não encontrei lotes/preços nessa página. "
+                "Pode ser que as vendas ainda não abriram, esgotaram, ou exigem login."
+            )
+            return
+        embed = discord.Embed(
+            title=f"🎟️ Ingressos — {site}", description=_linhas_tiers(tiers, limite=40, tamanho=4000),
+            color=0xFFD700, url=link,
         )
-        return
+        embed.set_footer(text=f"{len(tiers)} " + ("opção" if len(tiers) == 1 else "opções"))
+        await ctx.send(embed=embed)
 
-    titulo = dados.get("titulo") or "Ingresso"
-    linhas = []
-    for t in tiers[:30]:
-        nome = t["nome"] or "Ingresso"
-        linha = f"🎫 **{nome}** — {t['preco']}"
-        extras = []
-        if t["lote"]:
-            extras.append(t["lote"])
-        if t["taxa"]:
-            extras.append(t["taxa"].lstrip("+ ").strip())
-        if extras:
-            linha += f"  ·  _{' · '.join(extras)}_"
-        linhas.append(linha)
-
-    descricao = "\n".join(linhas)
-    if len(descricao) > 4000:
-        descricao = descricao[:4000] + "\n… (lista truncada)"
-
-    embed = discord.Embed(
-        title=f"🎟️ {titulo}"[:256],
-        description=descricao,
-        color=0xFFD700,
-        url=link,
-    )
-    rodape = f"{site_nome} · {len(tiers)} opç" + ("ões" if len(tiers) != 1 else "ão")
-    embed.set_footer(text=rodape)
-    await ctx.send(embed=embed)
+    await executar_busca(ctx, trabalho)
 
 
 @bot.command(name='cidades')
@@ -619,7 +422,7 @@ async def listar_sites(ctx):
     """Mostra os sites de ingressos consultados."""
     embed = discord.Embed(
         title="🌐 Sites Consultados",
-        description="\n".join(f"✅ **{nome}** — {url}" for nome, url in SITES),
+        description="\n".join(f"{SITE_POR_NOME[nome].emoji} **{nome}** — {url}" for nome, url in SITES),
         color=0x5865F2
     )
     embed.set_footer(text=f"{len(SITES)} sites ativos")
@@ -637,7 +440,7 @@ async def ajuda(ctx):
     embed.add_field(name="!buscar", value="Busca eventos nas cidades padrão", inline=False)
     embed.add_field(name="!buscar <cidade>", value="Busca em uma cidade específica\nEx: `!buscar Florianópolis`", inline=False)
     embed.add_field(name="!buscar <cidade1>;<cidade2>", value="Busca em múltiplas cidades\nEx: `!buscar Blumenau;Itajaí`", inline=False)
-    embed.add_field(name="!buscar <casa/festa>", value="Busca por nome da casa (aceita parte do nome)\nEx: `!buscar Viva Beach Club` ou só `!buscar viva`", inline=False)
+    embed.add_field(name="!buscar <casa/festa>", value="Busca por nome da casa (aceita parte do nome e mais de uma)\nEx: `!buscar viva` · `!buscar viva;surreal`", inline=False)
     embed.add_field(name="!eventos", value="Mesmo que !buscar", inline=False)
     embed.add_field(
         name="!recentes <cidade/casa>",

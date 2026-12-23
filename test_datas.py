@@ -1,14 +1,17 @@
-"""Testa o parser de datas dos eventos com os formatos reais dos 9 sites."""
+"""Testa o parser de datas dos eventos com os formatos reais dos sites."""
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
+from unittest import mock
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+from scrapers import datas
 from scrapers.datas import (
     dentro_da_janela,
     fim_da_janela,
     formatar_data_br,
     parse_data_evento,
+    parse_periodo,
 )
 
 HOJE = date(2026, 7, 24)
@@ -43,6 +46,12 @@ CASOS = [
     # Guichê Web
     ("06/08/2026",                        date(2026, 8, 6)),
     ("de 29/10 até 02/11/2026",           date(2026, 10, 29)), # intervalo -> início
+    # Sympla
+    ("Dom, 27 dez · 18h",                 date(2026, 12, 27)),
+    ("31 dez 2026 a 1 jan 2027",          date(2026, 12, 31)),
+    ("2 a 3 jan 2027",                    date(2027, 1, 2)),   # o ano vale para os dois dias
+    # Pensa no Evento (layout novo)
+    ("27/12/2026 - Domingo - 20:00",      date(2026, 12, 27)),
     # Casos de borda
     ("",                                  None),
     ("Em breve",                          None),
@@ -86,6 +95,24 @@ def main():
         marca = "OK    " if ok else "FALHOU"
         extra = formatar_data_br(d) if d else "sem data"
         print(f"  {marca} {texto!r:20} -> dentro={obtido:<5} ({extra})")
+
+    print("\n=== FESTIVAL DE VÁRIOS DIAS ===")
+    for texto, esperado in [
+        ("23 a 25 de julho", True),        # começou ontem, ainda rola hoje
+        ("20 a 22 de julho", False),       # já acabou
+        ("1 de julho a 30 de agosto", False),  # temporada, não festa
+    ]:
+        ini, fim = parse_periodo(texto, HOJE)
+        obtido = dentro_da_janela(ini, HOJE, fim=fim)
+        falhas += obtido != esperado
+        print(f"  {'OK    ' if obtido == esperado else 'FALHOU'} {texto!r:30} -> {obtido} ({ini} a {fim})")
+
+    print("\n=== FUSO: 22h em Brasília ainda é hoje (container roda em UTC) ===")
+    with mock.patch.object(datas, "datetime", wraps=datetime) as falso:
+        falso.now.side_effect = lambda tz=None: datetime(2026, 12, 27, 1, 0, tzinfo=timezone.utc).astimezone(tz)
+        obtido = datas.hoje_br()
+    falhas += obtido != date(2026, 12, 26)
+    print(f"  {'OK    ' if obtido == date(2026, 12, 26) else 'FALHOU'} 27/12 01:00 UTC -> {obtido}")
 
     print(f"\nFalhas: {falhas}")
     return 1 if falhas else 0

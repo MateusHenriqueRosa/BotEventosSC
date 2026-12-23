@@ -1,189 +1,65 @@
-"""Descobre casas/baladas por cidade rodando os scrapers e atualiza casas.json.
+"""Descobre casas/baladas consultando os sites e atualiza casas.json.
 
-O `casas.json` faz o !buscar/!recentes irem direto na cidade certa quando o
-usuário digita o nome de uma casa. Este script mantém esse mapa vivo: roda os
-scrapers de verdade, extrai o nome da casa do campo "local" de cada evento e
-mostra o que ainda não está mapeado.
+O mapa faz o !buscar/!recentes irem direto na cidade certa quando o usuário
+digita o nome de uma casa. Rode de vez em quando para pegar casa nova.
 
 Uso:
-    python mapear_casas.py                     # todas as cidades padrão (demorado)
-    python mapear_casas.py Itajaí              # uma cidade
-    python mapear_casas.py Itajaí Camboriú     # algumas cidades
-    python mapear_casas.py Itajaí --gravar     # grava as novas casas no JSON
-
-Sem --gravar ele só mostra o que encontrou (dry-run).
+    python mapear_casas.py                       # todas as cidades, só mostra
+    python mapear_casas.py Itajaí "Porto Belo"   # algumas cidades
+    python mapear_casas.py --gravar              # grava as novas no JSON
 """
 import asyncio
 import json
 import sys
+from collections import Counter
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-import discord
+from scrapers import canonizar_cidade, coletar  # noqa: E402
+from scrapers.casas import ARQUIVO_CASAS, ja_mapeada, serve_de_nome  # noqa: E402
+from scrapers.helpers import casa_match, tokens_casa  # noqa: E402
+
+CIDADES = ["Florianópolis", "Brusque", "Blumenau", "Balneário Camboriú", "Camboriú", "Itapema", "Porto Belo", "Itajaí"]
 
 
-class MockEmbed:
-    def __init__(self, **kw):
-        self.title = kw.get("title", "")
-        self.description = kw.get("description", "")
-        self.url = kw.get("url", "")
-        self.footer_text = ""
-
-    def set_footer(self, text=""):
-        self.footer_text = text
-
-    def set_image(self, url=""):
-        pass
-
-    def add_field(self, name="", value="", inline=False):
-        pass
-
-
-discord.Embed = MockEmbed
-
-from scrapers import (  # noqa: E402
-    ColetorCanal,
-    buscar_aquitemingressos,
-    buscar_bilheteriadigital,
-    buscar_blueticket,
-    buscar_eticketcenter,
-    buscar_guicheweb,
-    buscar_ingressodigital,
-    buscar_minhaentrada,
-    buscar_pensanoevento,
-    canonizar_cidade,
-    criar_driver,
-    nome_da_casa,
-    resetar_driver,
-)
-from scrapers.casas import ARQUIVO_CASAS, ja_mapeada  # noqa: E402
-
-CIDADES_PADRAO = [
-    "Florianópolis", "Brusque", "Blumenau", "Balneário Camboriú",
-    "Camboriú", "Itapema", "Porto Belo", "Itajaí",
-]
-
-POR_CIDADE = [
-    ("Blueticket", buscar_blueticket),
-    ("Guichê Web", buscar_guicheweb),
-    ("Pensa no Evento", buscar_pensanoevento),
-]
-BULK = [
-    ("Minha Entrada", buscar_minhaentrada),
-    ("Bilheteria Digital", buscar_bilheteriadigital),
-    ("Aqui Tem Ingressos", buscar_aquitemingressos),
-    ("Ingresso Digital", buscar_ingressodigital),
-    ("eTicket Center", buscar_eticketcenter),
-]
-
-
-async def casas_da_cidade(cidade, driver, cancelar):
-    """Nomes de casa encontrados nos eventos daquela cidade."""
-    coletor = ColetorCanal()
-
-    for nome, fn in POR_CIDADE:
-        resetar_driver(driver)
-        try:
-            await fn(coletor, cidade, driver, cancelar, set())
-        except Exception as e:
-            print(f"    ⚠️ {nome}: {e}")
-
-    for nome, fn in BULK:
-        resetar_driver(driver)
-        try:
-            await fn(coletor, [cidade], driver, cancelar, set())
-        except Exception as e:
-            print(f"    ⚠️ {nome}: {e}")
-
-    encontradas = {}
-    for ev in coletor.eventos:
-        casa = nome_da_casa(ev.get("local", ""), cidade)
-        if not casa or _descartar(casa):
-            continue
-        encontradas.setdefault(casa, 0)
-        encontradas[casa] += 1
-    return encontradas
-
-
-def _descartar(nome: str) -> bool:
-    """Nomes que não servem como chave do mapa."""
-    # O próprio site corta nomes longos ("Centro de Convenções de F..."),
-    # e um nome truncado casaria errado depois.
-    if nome.rstrip().endswith(("...", "…")):
-        return True
-    # Sobra de formatação do embed que por acaso tenha escapado.
-    if "**" in nome or "Categoria:" in nome:
-        return True
-    return False
+def juntar_variacoes(contagem: Counter) -> list[tuple[str, str, int]]:
+    """"Panda Bar" e "Panda Bar BC" são a mesma casa: fica o nome mais curto,
+    que é o que casa com as duas grafias."""
+    unicas: list[list] = []
+    for (cidade, nome), n in sorted(contagem.items(), key=lambda x: len(x[0][1])):
+        igual = next((u for u in unicas if u[0] == cidade and casa_match(nome, tokens_casa(u[1]))), None)
+        if igual:
+            igual[2] += n
+        else:
+            unicas.append([cidade, nome, n])
+    return sorted(map(tuple, unicas), key=lambda u: (u[0], -u[2], u[1]))
 
 
 def gravar(novas):
-    """Acrescenta as casas novas ao casas.json, preservando o que já existe."""
-    with open(ARQUIVO_CASAS, encoding="utf-8") as f:
-        dados = json.load(f)
-
-    # `ja_mapeada` consulta o JSON carregado no import, que não muda durante a
-    # execução — sem isto, uma casa achada em duas cidades entraria duas vezes.
-    existentes = {
-        (c.get("nome", "").strip().lower(), c.get("cidade", ""))
-        for c in dados["casas"]
-    }
-    for nome, cidade in novas:
-        chave = (nome.strip().lower(), cidade)
-        if chave in existentes:
-            continue
-        existentes.add(chave)
-        dados["casas"].append({"nome": nome, "cidade": cidade, "aliases": []})
-
-    dados["casas"].sort(key=lambda c: (c.get("cidade", ""), c.get("nome", "")))
-    with open(ARQUIVO_CASAS, "w", encoding="utf-8") as f:
-        json.dump(dados, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    dados = json.loads(ARQUIVO_CASAS.read_text(encoding="utf-8"))
+    dados["casas"] += [{"nome": nome, "cidade": cidade, "aliases": []} for cidade, nome, _ in novas]
+    dados["casas"].sort(key=lambda c: (c["cidade"], c["nome"]))
+    ARQUIVO_CASAS.write_text(json.dumps(dados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 async def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    deve_gravar = "--gravar" in sys.argv
-    alvos = [canonizar_cidade(c) for c in args] if args else CIDADES_PADRAO
+    alvos = [canonizar_cidade(a) for a in sys.argv[1:] if not a.startswith("--")] or CIDADES
+    r = await coletar(alvos, asyncio.Event())
+    print(f"{len(r.eventos)} eventos em {r.segundos:.0f}s")
+    for site, erro in r.erros.items():
+        print(f"  ❌ {site}: {erro}")
 
-    print(f"🔎 Mapeando casas em: {', '.join(alvos)}")
-    print(f"{'(dry-run — use --gravar para salvar)' if not deve_gravar else '(vai gravar no casas.json)'}\n")
+    contagem = Counter((e.cidade, e.local.strip()) for e in r.eventos if serve_de_nome(e.local.strip()))
+    novas = [c for c in juntar_variacoes(contagem) if not ja_mapeada(c[1], c[0])]
+    print(f"\n{len(contagem)} locais encontrados, {len(novas)} fora do mapa:")
+    for cidade, nome, n in novas:
+        print(f"  ＋ {cidade:20} {nome}  ({n} evento(s))")
 
-    driver = criar_driver()
-    cancelar = asyncio.Event()
-    novas = []
-
-    try:
-        for cidade in alvos:
-            print(f"\n{'='*70}\n🏙️  {cidade}\n{'='*70}")
-            encontradas = await casas_da_cidade(cidade, driver, cancelar)
-            if not encontradas:
-                print("   (nenhuma casa identificada)")
-                continue
-            for casa, qtd in sorted(encontradas.items(), key=lambda x: -x[1]):
-                conhecida = ja_mapeada(casa)
-                marca = "✔ já mapeada" if conhecida else "＋ NOVA"
-                print(f"   {marca:14} {casa}  ({qtd} evento(s))")
-                if not conhecida:
-                    novas.append((casa, cidade))
-    finally:
-        driver.quit()
-
-    print(f"\n{'='*70}")
-    if not novas:
-        print("✅ Nada novo — o mapa já cobre as casas encontradas.")
-        return
-
-    print(f"＋ {len(novas)} casa(s) nova(s):")
-    for nome, cidade in novas:
-        print(f"   {nome}  ->  {cidade}")
-
-    if deve_gravar:
+    if novas and "--gravar" in sys.argv:
         gravar(novas)
-        print(f"\n💾 Gravado em {ARQUIVO_CASAS}")
-        print("   Revise os nomes e adicione 'aliases' onde fizer sentido.")
-    else:
-        print("\n(dry-run: rode de novo com --gravar para salvar)")
+        print(f"\n💾 Gravado em {ARQUIVO_CASAS} — revise os nomes e adicione aliases onde fizer sentido.")
+    elif novas:
+        print("\n(só mostrando: rode com --gravar para salvar)")
 
 
 if __name__ == "__main__":

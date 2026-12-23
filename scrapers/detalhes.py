@@ -1,19 +1,26 @@
 """Extrai lote, setores e preços da página de um ingresso.
 
-Usado pelo comando !detalhes <link>. O link é o mesmo enviado pela
-automação (qualquer um dos 9 sites). A extração é genérica: procura
-padrões de preço (R$), lote e palavras-chave de setor (pista, vip,
-feminino, masculino, meia entrada, meia social...) no documento e em
-iframes de mesma origem (ex: o painel de ingressos do Blueticket).
+Usado pelo !detalhes e pelo !recentes. A extração é genérica: procura padrões
+de preço (R$), lote e palavras-chave de setor (pista, vip, feminino, masculino,
+meia entrada, meia social...).
+
+Quando o preço já vem no HTML, um GET resolve (`tiers_por_http`). Nos outros
+sites o preço só aparece depois do JavaScript, e aí vai de Chrome
+(`tiers_por_navegador`), lendo também iframes de mesma origem — o painel de
+ingressos do Blueticket fica num iframe.
 """
+import asyncio
 import re
+import time
+import urllib.parse
 
+from bs4 import BeautifulSoup
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
 
-from .helpers import logger, cancelavel_sleep
+from .helpers import PRECO_RE, logger, preco_para_float
+from .navegador import criar_driver, esperar, vaga_navegador
+from .rede import baixar, baixar_json, criar_sessao
 
-PRECO_RE = re.compile(r"R\$\s*\d{1,3}(?:\.\d{3})*,\d{2}")
 LOTE_RE = re.compile(r"\d+\s*[º°.]\s*lote|lote\s*:?\s*\d+|\d+[º°]\s*lote", re.IGNORECASE)
 TAXA_RE = re.compile(r"\+\s*R\$\s*\d{1,3}(?:\.\d{3})*,\d{2}\s*(?:de\s*)?taxa", re.IGNORECASE)
 
@@ -57,32 +64,6 @@ return out;
 
 # Linhas que não são ingresso (carrinho, totais, etc.)
 LIXO_RE = re.compile(r"^\s*(total|subtotal|valor\s*total|carrinho|frete|doa[çc][aã]o)\b", re.IGNORECASE)
-
-
-def preco_para_float(texto: str):
-    """'R$ 1.234,56' -> 1234.56 (None se não for um preço)."""
-    if not texto:
-        return None
-    m = PRECO_RE.search(texto)
-    if not m:
-        return None
-    valor = m.group(0).replace("R$", "").strip()
-    valor = valor.replace(".", "").replace(",", ".")
-    try:
-        return float(valor)
-    except ValueError:
-        return None
-
-
-def formatar_preco(valor: float) -> str:
-    """1234.56 -> 'R$ 1.234,56'"""
-    inteiro, centavos = f"{valor:.2f}".split(".")
-    grupos = []
-    while len(inteiro) > 3:
-        grupos.insert(0, inteiro[-3:])
-        inteiro = inteiro[:-3]
-    grupos.insert(0, inteiro)
-    return f"R$ {'.'.join(grupos)},{centavos}"
 
 
 def resumo_precos(tiers_por_evento) -> dict:
@@ -147,24 +128,8 @@ def _parse_linha(linha):
     return {"nome": nome, "preco": preco, "lote": lote, "taxa": taxa, "resumo": resumo}
 
 
-def _extrair_tiers(driver):
-    """Coleta linhas de ingresso do documento e de iframes same-origin."""
-    linhas = _coletar_linhas_frame(driver)
-
-    # Entrar em iframes de mesma origem (ex: painel de ingressos Blueticket)
-    iframes = driver.find_elements(By.TAG_NAME, "iframe")
-    for idx in range(len(iframes)):
-        try:
-            frames = driver.find_elements(By.TAG_NAME, "iframe")
-            if idx >= len(frames):
-                break
-            driver.switch_to.frame(frames[idx])
-            linhas += _coletar_linhas_frame(driver)
-        except Exception:
-            pass
-        finally:
-            driver.switch_to.default_content()
-
+def _linhas_para_tiers(linhas) -> list[dict]:
+    """Transforma linhas de texto com preço em ingressos, sem repetição."""
     linhas = _dedupe_substrings(linhas)
 
     tiers = []
@@ -195,33 +160,231 @@ def _extrair_tiers(driver):
     return tiers
 
 
-def _extrair_cabecalho(driver):
-    """Título, data e local do evento via meta tags / heurística."""
-    try:
-        return driver.execute_script(r"""
-        function meta(p){const m=document.querySelector(`meta[property="${p}"], meta[name="${p}"]`);return m?m.content:'';}
-        const titulo = meta('og:title') || (document.querySelector('h1,h2')||{}).innerText || document.title || '';
-        return {titulo: (titulo||'').replace(/\s+/g,' ').trim()};
-        """) or {}
-    except Exception:
-        return {}
+# ── Pelo HTML ──────────────────────────────────────────────────────────────
+# Sites em que o preço já vem na resposta do servidor
+_PRECO_NO_HTML = ("gyt.com.br", "pandabar.com.br", "taonticket.com.br", "aquitemingressos.com.br")
 
 
-async def extrair_detalhes(link, driver, cancelar):
-    """Retorna dict com {titulo, tiers:[{nome,preco,lote,taxa}]} do ingresso."""
-    driver.get(link)
+def _tiers_gyt(soup) -> list[dict]:
+    """GYT (e Panda Bar): "R$" e o valor ficam em elementos separados."""
+    def texto(el, seletor):
+        achado = el.select_one(seletor)
+        return achado.get_text(" ", strip=True) if achado else ""
+
+    tiers = []
+    for lote in soup.select(".lote-card"):
+        for linha in lote.select(".tipo-row"):
+            valor = texto(linha, ".tipo-preco-valor")
+            if not valor or preco_para_float(f"R$ {valor}") in (None, 0):
+                continue
+            nome, tipo = texto(lote, ".lote-title"), texto(linha, ".tipo-nome")
+            taxa = PRECO_RE.search(texto(linha, ".tipo-preco-taxa"))
+            tiers.append({
+                "nome": nome if not tipo or tipo.lower() in ("ingresso", "geral") else f"{nome} - {tipo}",
+                "preco": f"R$ {valor}",
+                "lote": texto(lote, ".lote-subtitle"),
+                "taxa": f"+ {taxa.group(0)} taxa" if taxa else "",
+                "resumo": False,
+            })
+    return tiers
+
+
+def tiers_do_html(html: str, host: str) -> list[dict]:
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript", "template"]):
+        tag.decompose()
+    if host.endswith(("gyt.com.br", "pandabar.com.br")):
+        return _tiers_gyt(soup)
+    linhas = []
+    for el in soup.body.find_all(True) if soup.body else []:
+        t = el.get_text(" ", strip=True)
+        if 3 <= len(t) <= 200 and 1 <= len(re.findall(r"R\$\s*\d", t)) <= 2:
+            linhas.append(re.sub(r"\s+", " ", t))
+    return _linhas_para_tiers(linhas)
+
+
+async def tiers_por_http(http, link: str) -> list[dict]:
+    """Ingressos lidos do HTML; [] se o site não os entrega assim."""
+    host = _host(link)
+    if host not in _PRECO_NO_HTML:
+        return []
     try:
-        WebDriverWait(driver, 12).until(
-            lambda d: PRECO_RE.search(d.find_element(By.TAG_NAME, "body").text)
-            or d.find_elements(By.TAG_NAME, "iframe")
-        )
+        html = await baixar(http, link)
+        return await asyncio.to_thread(tiers_do_html, html, host)
     except Exception as e:
-        logger.info(f"Detalhes: timeout aguardando página {link}: {e}")
+        logger.info(f"Preço por HTTP falhou em {link}: {e}")
+        return []
 
-    await cancelavel_sleep(2, cancelar)
-    if cancelar.is_set():
-        return {"titulo": "", "tiers": []}
 
-    cab = _extrair_cabecalho(driver)
-    tiers = _extrair_tiers(driver)
-    return {"titulo": cab.get("titulo", ""), "tiers": tiers}
+# ── Pelo navegador (bloqueante) ────────────────────────────────────────────
+# Quem não adianta abrir: a Shotgun bloqueia robôs e o guia não vende ingresso
+_SEM_PRECO = ("shotgun.live", "roteirobc.com.br")
+
+
+def _host(link: str) -> str:
+    return (urllib.parse.urlparse(link).hostname or "").removeprefix("www.")
+
+
+# Carrinho da Ingresse: grupo > nome, data, "6º LOTE", "R$ 330,00", "+ taxa de serviço: R$ 42,90"
+_INGRESSE = re.compile(
+    r"^(?P<nome>[^\n]+)\n[^\n]*\d{2}/\d{2}/\d{2}[^\n]*\n(?:(?P<lote>[^\n]*lote[^\n]*)\n)?"
+    r"(?:(?!R\$)[^\n]*\n){0,4}"            # nota do ingresso: "Necessário 1kg de alimento"
+    r"(?P<preco>R\$ ?[\d.]+,\d{2})(?:\n\+ taxa de serviço: (?P<taxa>R\$ ?[\d.]+,\d{2}))?",
+    re.IGNORECASE | re.MULTILINE,
+)
+# PeoplePass: "INGRESSO FEMININO PISTA" ... "Lote" / "3" ... "Pague R$ 105,00"
+_PEOPLEPASS = re.compile(
+    r"^(?P<nome>[^\n]+)\nCategoria\n(?:(?!\nCategoria\n).)*?\nLote\n(?P<lote>\d+)\n"
+    r"(?:(?!\nCategoria\n).)*?Pague (?P<preco>R\$ ?[\d.]+,\d{2})",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+
+
+def _tiers_da_regex(padrao, texto: str, grupo: str = "") -> list[dict]:
+    # innerText traz linhas vazias no meio e espaço não separável em "R$ 160"
+    texto = re.sub(r"\s*\n\s*", "\n", texto.replace("\xa0", " "))
+    tiers = []
+    for m in padrao.finditer(texto):
+        campos = m.groupdict()
+        lote, taxa = (campos.get("lote") or "").strip(), campos.get("taxa")
+        tiers.append({
+            "nome": f"{grupo} - {m['nome'].strip()}" if grupo else m["nome"].strip(),
+            "preco": m["preco"],
+            "lote": f"Lote {lote}" if lote.isdigit() else lote,
+            "taxa": f"+ {taxa} taxa" if taxa else "",
+            "resumo": False,
+        })
+    return tiers
+
+
+def _ler_ingresse(driver) -> list[dict]:
+    """O carrinho guarda cada grupo num painel recolhido: abre os fechados (só
+    expande a lista, não põe nada no carrinho) e lê painel por painel."""
+    tiers = []
+    grupos = [b for b in driver.find_elements(By.CSS_SELECTOR, "button[aria-expanded]") if b.text.strip()]
+    for botao in grupos:
+        if botao.get_attribute("aria-expanded") == "false":
+            driver.execute_script("arguments[0].click()", botao)
+            time.sleep(0.6)
+        # aria-controls só existe com o painel aberto
+        texto = driver.execute_script(
+            "return document.getElementById(arguments[0].getAttribute('aria-controls'))?.innerText || ''", botao
+        )
+        tiers += _tiers_da_regex(_INGRESSE, texto, botao.text.strip())
+    return tiers
+
+
+def _ler_peoplepass(driver) -> list[dict]:
+    return _tiers_da_regex(_PEOPLEPASS, driver.find_element(By.TAG_NAME, "body").text)
+
+
+_LEITORES = {"cart.ingresse.com": _ler_ingresse, "app.peoplepass.com.br": _ler_peoplepass}
+
+
+async def _pagina_de_compra(http, link: str) -> str:
+    """Endereço onde o preço aparece, quando não é o próprio link do evento."""
+    host = _host(link)
+    if host == "app.peoplepass.com.br":
+        return re.sub(r"/sobre(?=$|\?)", "/ingressos", link)
+    if host == "ingresse.com":
+        slug = urllib.parse.urlparse(link).path.strip("/")
+        try:
+            dados = await baixar_json(http, f"https://api-site.ingresse.com/events/{slug}")
+            return dados.get("externalLink") or link
+        except Exception as e:
+            logger.info(f"Ingresse: sem página de compra para {link}: {e}")
+    return link
+
+
+def _ler_pagina(driver) -> list[dict]:
+    """Coleta linhas de ingresso do documento e de iframes same-origin."""
+    linhas = _coletar_linhas_frame(driver)
+    for i in range(len(driver.find_elements(By.TAG_NAME, "iframe"))):
+        try:
+            driver.switch_to.frame(i)
+            linhas += _coletar_linhas_frame(driver)
+        except Exception:
+            pass                                 # iframe de outro domínio ou já removido
+        finally:
+            driver.switch_to.default_content()
+    return _linhas_para_tiers(linhas)
+
+
+# Página parada por este tempo e sem nenhum preço: não vai aparecer mais
+_DESISTE_APOS = 2.5
+
+
+def tiers_por_navegador(driver, link: str, cancelar, limite=9.0) -> list[dict]:
+    """Abre a página e lê os ingressos assim que ela para de mudar.
+
+    Sem pausa fixa: com preço na tela, bastam duas leituras iguais (~1s); sem
+    preço, desiste quando o texto da página fica parado por um tempo.
+    """
+    driver.get(link)
+    ler = _LEITORES.get(_host(link), _ler_pagina)
+    anterior, texto, parado_desde = None, None, time.monotonic()
+
+    def pronto():
+        nonlocal anterior, texto, parado_desde
+        atual = ler(driver)
+        if atual and atual == anterior:
+            return True
+        novo = driver.execute_script("return document.readyState + document.body.innerText.length")
+        if novo != texto or atual != anterior:
+            parado_desde = time.monotonic()
+        anterior, texto = atual, novo
+        return time.monotonic() - parado_desde > _DESISTE_APOS
+
+    esperar(pronto, cancelar, limite=limite, passo=0.4)
+    return anterior or []
+
+
+def ler_varios(paginas: dict[str, str], cancelar) -> dict[str, list[dict]]:
+    """Preços de vários eventos num Chrome só ({link do evento: página a abrir}).
+    Um link com erro não derruba os outros."""
+    driver = criar_driver()
+    achados = {}
+    try:
+        for link, pagina in paginas.items():
+            if cancelar.is_set():
+                break
+            try:
+                achados[link] = tiers_por_navegador(driver, pagina, cancelar)
+            except Exception as e:
+                logger.warning(f"Falha ao ler preços de {link}: {(str(e).splitlines() or [''])[0]}")
+    finally:
+        driver.quit()
+    return achados
+
+
+# ── Entrada única ──────────────────────────────────────────────────────────
+VALIDADE_PRECO = 5 * 60       # segundos; lote vira rápido, então dura pouco
+_precos: dict[str, tuple[float, list[dict]]] = {}
+
+
+async def buscar_precos(links: list[str], cancelar, max_navegador: int = 12) -> dict[str, list[dict]]:
+    """Ingressos de cada link: primeiro por HTTP (todos de uma vez), e só o
+    que sobrar pelo Chrome — no máximo `max_navegador` páginas.
+
+    Link que ficou de fora por causa do limite não aparece no resultado; o que
+    foi lido e não tinha preço aparece com lista vazia.
+    """
+    agora = time.monotonic()
+    links = [l for l in dict.fromkeys(links) if l]
+    achados = {l: _precos[l][1] for l in links if l in _precos and agora - _precos[l][0] < VALIDADE_PRECO}
+    faltam = [l for l in links if l not in achados]
+    novos = {}
+
+    async with criar_sessao() as http:
+        for link, tiers in zip(faltam, await asyncio.gather(*(tiers_por_http(http, l) for l in faltam))):
+            if tiers or _host(link) in _SEM_PRECO:
+                novos[link] = tiers
+        resto = [l for l in faltam if l not in novos][:max_navegador]
+        resto = dict(zip(resto, await asyncio.gather(*(_pagina_de_compra(http, l) for l in resto))))
+
+    if resto and not cancelar.is_set():
+        async with vaga_navegador:
+            novos |= await asyncio.to_thread(ler_varios, resto, cancelar)
+
+    _precos.update({l: (agora, t) for l, t in novos.items() if t})
+    return achados | novos

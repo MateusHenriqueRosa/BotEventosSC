@@ -291,11 +291,20 @@ Mapeamento refeito com Claude in Chrome e validado com `test_scrapers.py`.
 
 **Casas populares verificadas (Praia Brava / Camboriú / BC):** Viva Beach Club (Ingresso Nacional), Surreal Park (Blueticket), Green Valley (Guichê Web), Hike Brava (Pensa no Evento).
 
+### FASE 5 — Sites novos, velocidade e correções (Dezembro 2026) ✅ CONCLUÍDA
+
+- [x] **T31:** 7 fontes novas: GYT, Tá On Ticket, Ingresse, Sympla, Meaple, Zig e o guia Roteiro BC
+- [x] **T32:** Consulta paralela por HTTP; Chrome só em Blueticket, Guichê Web e leitura de preço (4 cidades: 276 s → 12 s)
+- [x] **T33:** Blueticket e Pensa no Evento voltaram (os sites mudaram e devolviam zero sem aviso)
+- [x] **T34:** Site quebrado agora aparece como ❌ no resumo (`LayoutMudou`)
+- [x] **T35:** "Hoje" no fuso de Brasília, `!parar` imediato, usuário não fica mais preso após erro
+- [x] **T36:** Mapa de casas de 65 para 134
+
 ---
 
 ## 4. Estrutura HTML dos Sites (Referência para Scraping)
 
-> ⚠️ Alguns seletores abaixo são de versões antigas dos sites. Veja a FASE 4 e o código atual
+> ⚠️ Histórico: os seletores abaixo são de versões antigas dos sites. Veja o código atual
 > em `scrapers/` para o mapeamento vigente (os sites mudam de HTML com frequência).
 
 ### ingressonacional.com.br (SPA AngularJS — atualizado FASE 4)

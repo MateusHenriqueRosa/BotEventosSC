@@ -1,108 +1,35 @@
-import discord
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
+"""Bilheteria Digital — a página /SC lista o estado inteiro."""
+from bs4 import BeautifulSoup
 
-from .helpers import logger, evento_key, normalizar_texto, cancelavel_sleep, titulo_bloqueado
+from .datas import parse_periodo
+from .evento import Evento
+from .helpers import canonizar_cidade
+from .rede import LayoutMudou, baixar
 
+NOME = "Bilheteria Digital"
 BASE_URL = "https://www.bilheteriadigital.com"
 
 
-async def buscar_bilheteriadigital(canal, cidades_busca, driver, cancelar, eventos_enviados):
-    await canal.send("🟣 **Bilheteria Digital**")
+async def buscar(http, _alvo) -> list[Evento]:
+    html = await baixar(http, f"{BASE_URL}/SC")
+    cards = BeautifulSoup(html, "html.parser").select("li.box-li-evento")
+    if not cards and "Santa Catarina" not in html:
+        raise LayoutMudou("a página do estado não é mais a mesma")
 
-    cidades_norm = {normalizar_texto(c): c for c in cidades_busca}
-    driver.get(f"{BASE_URL}/SC")
+    def texto(card, seletor):
+        el = card.select_one(seletor)
+        return " ".join(el.get_text(" ", strip=True).split()) if el else ""
 
-    try:
-        WebDriverWait(driver, 12).until(
-            lambda d: d.find_elements(By.CSS_SELECTOR, "li.box-li-evento")
-        )
-    except Exception as e:
-        logger.info(f"BilheteriaDigital: timeout aguardando cards SC: {e}")
-        return 0
-
-    await cancelavel_sleep(2, cancelar)
-    if cancelar.is_set():
-        return 0
-
-    total = 0
-    cards = driver.find_elements(By.CSS_SELECTOR, "li.box-li-evento")
-
-    for card in cards:
-        if cancelar.is_set():
-            return total
-        try:
-            link_el = card.find_element(By.TAG_NAME, "a")
-            href = link_el.get_attribute("href") or ""
-            if not href:
-                continue
-            if href.startswith("/"):
-                href = f"{BASE_URL}{href}"
-
-            nome = ""
-            try:
-                nome = card.find_element(By.CSS_SELECTOR, ".titulo-evento-thumb").text.strip()
-            except Exception:
-                pass
-            if not nome:
-                continue
-            if titulo_bloqueado(nome):
-                continue
-
-            data = ""
-            try:
-                data = card.find_element(By.CSS_SELECTOR, ".data-evento-div").text.strip()
-            except Exception:
-                pass
-
-            cidade_texto = ""
-            try:
-                cidade_texto = card.find_element(By.CSS_SELECTOR, ".cidade-box-evento").text.strip()
-            except Exception:
-                pass
-
-            cidade_evento = cidade_texto.replace(" - SC", "").replace("- SC", "").strip()
-            if not cidade_evento or normalizar_texto(cidade_evento) not in cidades_norm:
-                continue
-
-            local = ""
-            try:
-                local = card.find_element(By.CSS_SELECTOR, ".local-box-evento").text.strip()
-            except Exception:
-                pass
-
-            link_imagem = None
-            try:
-                link_imagem = card.find_element(By.TAG_NAME, "img").get_attribute("src")
-            except Exception:
-                pass
-
-            key = evento_key(nome, data)
-            if key in eventos_enviados:
-                continue
-            eventos_enviados.add(key)
-
-            local_display = f"{local} — {cidade_texto}" if local else cidade_texto
-
-            embed = discord.Embed(
-                title=f"🎫 {nome}",
-                description=f"**📅 Data:** {data}\n**📍 Local:** {local_display}",
-                color=0x6C3BF5,
-                url=href
-            )
-            if link_imagem:
-                embed.set_image(url=link_imagem)
-            embed.add_field(name="🔗 Link", value=f"[🎟️ Comprar ingresso]({href})", inline=False)
-            embed.set_footer(text="Bilheteria Digital")
-
-            await canal.send(embed=embed)
-            total += 1
-            await cancelavel_sleep(0.5, cancelar)
-
-        except Exception as e:
-            logger.warning(f"BilheteriaDigital: erro ao processar card: {e}")
+    eventos = []
+    for c in cards:
+        a, img = c.select_one("a[href]"), c.select_one("img")
+        nome = texto(c, ".titulo-evento-thumb")
+        if not a or not nome:
             continue
-
-    if total == 0 and not cancelar.is_set():
-        await canal.send("⚠️ Nenhum evento encontrado na Bilheteria Digital para as cidades selecionadas")
-    return total
+        inicio, fim = parse_periodo(texto(c, ".data-evento-div"))
+        eventos.append(Evento(
+            nome=nome, site=NOME, link=BASE_URL + a["href"], data=inicio, data_fim=fim,
+            local=texto(c, ".local-box-evento"), cidade=canonizar_cidade(texto(c, ".cidade-box-evento")),
+            imagem=(img.get("data-src") or img.get("src") or "") if img else "",
+        ))
+    return eventos

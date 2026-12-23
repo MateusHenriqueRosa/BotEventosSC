@@ -1,19 +1,62 @@
 {
   "_comentario": [
-    "Mapa casa/balada -> cidade, usado pelo !buscar e !recentes.",
-    "Quando o usuario digita o nome de uma casa (ex: 'viva'), o bot descobre",
-    "aqui que ela fica em Itajai e busca so nessa cidade, em vez de varrer as",
-    "8 cidades padrao. Se a casa nao estiver mapeada, cai no modo lento",
-    "(varre tudo) — ou seja, este arquivo e uma otimizacao, nunca um limite.",
+    "Mapa casa/balada -> cidade, usado pelo !buscar e !recentes: quem digita 'viva'",
+    "é levado direto a Itajaí, sem consultar as 8 cidades. É uma otimização, nunca um",
+    "limite: casa fora daqui é procurada em todas as cidades.",
     "",
-    "'aliases' cobre grafias alternativas (ex: 'greenvalley' junto). O match",
-    "por prefixo de palavra ja e automatico: 'viva' encontra 'Viva Beach Club'.",
+    "'aliases' só para grafia que o início das palavras não cobre ('greenvalley' junto).",
     "",
-    "Regenerar/ampliar a partir dos sites: python mapear_casas.py <cidade>"
+    "Atualizar a partir dos sites: python mapear_casas.py --gravar"
   ],
   "casas": [
     {
+      "nome": "Amaité Praia",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Arthouse BC",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "arthousebc"
+      ]
+    },
+    {
+      "nome": "Casa Malta",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "serenna"
+      ]
+    },
+    {
+      "nome": "Cervejaria Haru",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Cristo Luz",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Ensaio BC",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
       "nome": "Expocentro Balneário Camboriú",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "LO-FI",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "lofi"
+      ]
+    },
+    {
+      "nome": "Maandhoo Club",
       "cidade": "Balneário Camboriú",
       "aliases": []
     },
@@ -25,12 +68,78 @@
       ]
     },
     {
+      "nome": "Ocean Place Barra Sul",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
       "nome": "Panda Bar BC",
       "cidade": "Balneário Camboriú",
       "aliases": [
         "panda",
         "pandabar"
       ]
+    },
+    {
+      "nome": "Pista Clube",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "pista club"
+      ]
+    },
+    {
+      "nome": "PortoKalies",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "porto kalies"
+      ]
+    },
+    {
+      "nome": "Shed Club",
+      "cidade": "Balneário Camboriú",
+      "aliases": [
+        "shed bar"
+      ]
+    },
+    {
+      "nome": "Speedway Music Park",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Taj Bar",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Teatro Bruno Nitz",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "The Bunker 663",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Tribus Bar",
+      "cidade": "Balneário Camboriú",
+      "aliases": []
+    },
+    {
+      "nome": "Ahoy! Tavern Club",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
+      "nome": "Backstage Ahoy!",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
+      "nome": "Balbúrdia Blumenau",
+      "cidade": "Blumenau",
+      "aliases": []
     },
     {
       "nome": "Centro Esportivo Bernardo Werner",
@@ -47,6 +156,16 @@
       ]
     },
     {
+      "nome": "DON UNDER CLUB",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
+      "nome": "Downtown Urban Club",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
       "nome": "Parque Vila Germânica",
       "cidade": "Blumenau",
       "aliases": [
@@ -55,11 +174,31 @@
       ]
     },
     {
+      "nome": "Porão Comedy Club",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
       "nome": "Rivage",
       "cidade": "Blumenau",
       "aliases": [
         "rivagebnu"
       ]
+    },
+    {
+      "nome": "Sociedade Nova Blumenau",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
+      "nome": "Teatro Carlos Gomes",
+      "cidade": "Blumenau",
+      "aliases": []
+    },
+    {
+      "nome": "Teatro Michelangelo",
+      "cidade": "Blumenau",
+      "aliases": []
     },
     {
       "nome": "Trezze",
@@ -72,6 +211,11 @@
       "aliases": [
         "arena brusque"
       ]
+    },
+    {
+      "nome": "LA CALLE",
+      "cidade": "Brusque",
+      "aliases": []
     },
     {
       "nome": "Pavilhão da Fenarreco",
@@ -87,6 +231,16 @@
         "rio gardem",
         "riogarden"
       ]
+    },
+    {
+      "nome": "Teatro CESCB",
+      "cidade": "Brusque",
+      "aliases": []
+    },
+    {
+      "nome": "Arena Open",
+      "cidade": "Camboriú",
+      "aliases": []
     },
     {
       "nome": "Green Valley",
@@ -116,12 +270,22 @@
       "aliases": []
     },
     {
+      "nome": "Balbúrdia Cervejeira Florianópolis",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "Bar do Boni",
       "cidade": "Florianópolis",
       "aliases": []
     },
     {
       "nome": "Bar do Espartano - Florianópolis",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Barra Beach",
       "cidade": "Florianópolis",
       "aliases": []
     },
@@ -156,9 +320,27 @@
       "aliases": []
     },
     {
+      "nome": "Centro Bugio",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "Centrosul",
       "cidade": "Florianópolis",
-      "aliases": ["centro sul", "centro de convencoes"]
+      "aliases": [
+        "centro sul",
+        "centro de convencoes"
+      ]
+    },
+    {
+      "nome": "Clube Náutico Francisco Martinelli",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Célula Showcase",
+      "cidade": "Florianópolis",
+      "aliases": []
     },
     {
       "nome": "Céu de Floripa",
@@ -173,7 +355,14 @@
     {
       "nome": "Don't Tell Mama",
       "cidade": "Florianópolis",
-      "aliases": ["dont tell mama"]
+      "aliases": [
+        "dont tell mama"
+      ]
+    },
+    {
+      "nome": "Espaço Pedro Saraiva de Cultura",
+      "cidade": "Florianópolis",
+      "aliases": []
     },
     {
       "nome": "Feeling Lounge",
@@ -191,7 +380,22 @@
       "aliases": []
     },
     {
+      "nome": "Floripa Mall Food Park",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Folha Beach Club",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "Franz Cabaret",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Galeria Lama",
       "cidade": "Florianópolis",
       "aliases": []
     },
@@ -201,12 +405,32 @@
       "aliases": []
     },
     {
+      "nome": "Heaven",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Indoor Music Park",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "Jazzinn",
       "cidade": "Florianópolis",
       "aliases": []
     },
     {
+      "nome": "Jivago Social Club",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "John Bull Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Jurerê Beach Village",
       "cidade": "Florianópolis",
       "aliases": []
     },
@@ -221,12 +445,39 @@
       "aliases": []
     },
     {
+      "nome": "L’île Brasserie",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Milk Club",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "Mister Chopp",
       "cidade": "Florianópolis",
       "aliases": []
     },
     {
       "nome": "Music Park - Jurerê Internacional",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Nidus Bar",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "P12 Jurerê",
+      "cidade": "Florianópolis",
+      "aliases": [
+        "parador 12"
+      ]
+    },
+    {
+      "nome": "Parque Náutico Walter Lange",
       "cidade": "Florianópolis",
       "aliases": []
     },
@@ -239,12 +490,47 @@
       ]
     },
     {
+      "nome": "Portal Beach Club",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "Posh Club",
       "cidade": "Florianópolis",
       "bairro": "Jurerê Internacional",
       "aliases": [
         "posh"
       ]
+    },
+    {
+      "nome": "Ranccho Campestre",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Rancho Açoriano - Passeio Primavera",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Rancho Açoriano Coqueiros",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Rancho Açoriano Ribeirão da Ilha",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Restaurante Fogo & Mar + Safari Beach Club",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Santo Lua Restobar",
+      "cidade": "Florianópolis",
+      "aliases": []
     },
     {
       "nome": "Secreto Listening Bar",
@@ -258,6 +544,11 @@
     },
     {
       "nome": "Seu Fulano Floripa",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
+      "nome": "Shey Joaquina Bar",
       "cidade": "Florianópolis",
       "aliases": []
     },
@@ -303,11 +594,21 @@
       "aliases": []
     },
     {
+      "nome": "Tree House Bar",
+      "cidade": "Florianópolis",
+      "aliases": []
+    },
+    {
       "nome": "AT HOME",
       "cidade": "Itajaí",
       "aliases": [
         "athome"
       ]
+    },
+    {
+      "nome": "Aura Beach Club",
+      "cidade": "Itajaí",
+      "aliases": []
     },
     {
       "nome": "Balbúrdia Cervejeira Itajaí",
@@ -317,11 +618,23 @@
       ]
     },
     {
+      "nome": "Centro Comercial Portuário",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
       "nome": "Complexo Juistreet",
       "cidade": "Itajaí",
       "aliases": [
         "juistreet",
         "jui street"
+      ]
+    },
+    {
+      "nome": "Don't Tell Mama Praia Brava",
+      "cidade": "Itajaí",
+      "aliases": [
+        "dont tell mama"
       ]
     },
     {
@@ -335,7 +648,58 @@
       ]
     },
     {
+      "nome": "Isla Praia Brava",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
+      "nome": "Kasartes Gastrobar",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
+      "nome": "PG Surf Skate",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
+      "nome": "Playa Beach Club",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
+      "nome": "Quina Brava",
+      "cidade": "Itajaí",
+      "aliases": [
+        "quina praia brava"
+      ]
+    },
+    {
+      "nome": "Sociedade Tiradentes",
+      "cidade": "Itajaí",
+      "aliases": [
+        "sca tiradentes"
+      ]
+    },
+    {
       "nome": "Teatro Municipal de Itajaí",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
+      "nome": "The Backdoor Pub",
+      "cidade": "Itajaí",
+      "aliases": []
+    },
+    {
+      "nome": "The Grand Beach Club",
+      "cidade": "Itajaí",
+      "aliases": [
+        "thegrand"
+      ]
+    },
+    {
+      "nome": "Vai Tê Samba - Praia Brava",
       "cidade": "Itajaí",
       "aliases": []
     },
@@ -357,11 +721,53 @@
       ]
     },
     {
+      "nome": "Casa Jardine",
+      "cidade": "Itapema",
+      "aliases": []
+    },
+    {
+      "nome": "Indaiá Restaurante Itapema",
+      "cidade": "Itapema",
+      "aliases": []
+    },
+    {
+      "nome": "Itapema Comedy",
+      "cidade": "Itapema",
+      "aliases": []
+    },
+    {
+      "nome": "Mercado Fuego",
+      "cidade": "Itapema",
+      "aliases": []
+    },
+    {
+      "nome": "Praia do Centro",
+      "cidade": "Itapema",
+      "aliases": []
+    },
+    {
+      "nome": "Smoke Drink Lounge",
+      "cidade": "Itapema",
+      "aliases": [
+        "smokedrink"
+      ]
+    },
+    {
+      "nome": "Steak Roast Comedy Burguer",
+      "cidade": "Itapema",
+      "aliases": []
+    },
+    {
       "nome": "Porto Belo Hall",
       "cidade": "Porto Belo",
       "aliases": [
         "portobelo hall"
       ]
+    },
+    {
+      "nome": "Restaurante aKala Beach Garden",
+      "cidade": "Porto Belo",
+      "aliases": []
     }
   ]
 }
